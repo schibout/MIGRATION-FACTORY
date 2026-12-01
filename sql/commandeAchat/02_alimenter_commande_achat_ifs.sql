@@ -474,18 +474,22 @@ BEGIN
         LEFT JOIN fournisseur_ifs f2 ON f2.lifnr = base.fournisseur_facturation_sap
         LEFT JOIN projet_sharepoint ps
             ON ps.cle = REGEXP_REPLACE(REPLACE(UPPER(TRIM(base.projet_posid)), '.', ''), '[A-Z]+$', '')
+        -- Projet repris dans IFS (module projet)
+        LEFT JOIN clean_data.project_base pb ON pb.project_id = ps.project_number
         -- Regle de reprise (demande metier du 2026-10-23) :
         --   * reception non facturee (recu > facture, pas de facture finale
         --     erekz) -> repris QUELLE QUE SOIT la date, meme si le poste est
         --     clos en livraison (elikz) ;
         --   * sinon poste ouvert (pas de livraison finale elikz, reliquat a
-        --     livrer > 0) : repris s'il a deja eu une reception, ou, sans
-        --     aucune reception, s'il est cree a partir de
+        --     livrer > 0) : repris s'il a deja eu une reception, s'il est impute
+        --     sur un projet exporte (project_base, demande du 2026-12-01, sans
+        --     limite de date), ou s'il est cree a partir de
         --     date_creation_min_sans_reception (defaut 01/03/2026).
         WHERE ((COALESCE(base.qte_recue, 0) > COALESCE(base.qte_facturee, 0) AND NOT base.facture_finale)
             OR (NOT base.livraison_finale
                 AND COALESCE(base.menge, 0) - COALESCE(base.qte_recue, 0) > 0
-                AND (COALESCE(base.qte_recue, 0) > 0 OR base.aedat_sap >= v_min_sans_reception)))
+                AND (COALESCE(base.qte_recue, 0) > 0 OR pb.project_id IS NOT NULL
+                     OR base.aedat_sap >= v_min_sans_reception)))
           -- Circuit de signature (migration 137) : liberation terminee, et
           -- commande passee par une strategie sauf parametre contraire
           AND COALESCE(base.frgrl, '') = ''

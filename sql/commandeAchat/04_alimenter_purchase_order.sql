@@ -47,7 +47,8 @@
 -- creee dans les <mois_anteriorite> mois (defaut 6) precedant la date de
 -- bascule (valeur par defaut purchase_order.date_bascule, migration 136, qui
 -- est aussi l'ORDER_DATE de toutes les commandes et la borne de creation des
--- commandes reprises dans 02). Ses lignes suivent l'en-tete.
+-- commandes reprises dans 02), ou si un de ses postes est impute sur un projet
+-- exporte (clean_data.project_base, demande du 2026-12-01). Ses lignes suivent l'en-tete.
 -- Commandes a 0 exclues (demande du 2026-11-19) : aucun poste avec une
 -- quantite restant a livrer > 0 (toutes les lignes auraient BUY_QTY_DUE = 0) ;
 -- dans les autres commandes, les lignes a 0 sont exclues aussi.
@@ -150,7 +151,9 @@ BEGIN
     ),
     reception AS (
         SELECT num_commande_sap, MAX(TO_DATE(date_reception_souhaitee, 'DD/MM/YYYY')) AS date_reception,
-               MAX(COALESCE(qte_restant_livrer, 0)) AS max_a_livrer
+               MAX(COALESCE(qte_restant_livrer, 0)) AS max_a_livrer,
+               -- Un poste impute sur un projet exporte (demande du 2026-12-01)
+               BOOL_OR(numero_projet IN (SELECT project_id FROM clean_data.project_base)) AS projet_exporte
         FROM lig
         GROUP BY num_commande_sap
     ),
@@ -182,6 +185,7 @@ BEGIN
                TO_DATE(e.date_creation, 'DD/MM/YYYY') AS d_creation,
                r.date_reception,
                r.max_a_livrer,
+               r.projet_exporte,
                f1.supplier_id AS vendor_no,
                COALESCE(f2.supplier_id,
                         CASE WHEN LTRIM(e.fournisseur_facturation_sap, '0') = LTRIM(e.fournisseur_sap, '0')
@@ -221,6 +225,7 @@ BEGIN
     LEFT JOIN adresse_fournisseur af ON af.supplier_id = b.vendor_no
     LEFT JOIN tmp_po_pre_accounting pre ON pre.centre_cout_sap = b.centre_cout_sap
     WHERE (b.date_reception IS NOT NULL
+           OR b.projet_exporte   -- projet exporte : toute commande ouverte, sans fenetre
            OR b.d_creation >= v_bascule - make_interval(months => v_mois))
       -- Commandes a 0 exclues (demande metier du 2026-11-19) : aucun poste
       -- avec une quantite restant a livrer, donc BUY_QTY_DUE = 0 sur toutes

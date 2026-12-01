@@ -14,6 +14,7 @@ Sont reprises les **commandes d'achat SAP ouvertes de la société STJN**, c'est
   1. **réception non facturée** (quantité réceptionnée supérieure à la quantité facturée, sans indicateur « facture finale ») : repris **quelle que soit l'ancienneté de la commande**, même si le poste est clôturé en livraison (« livraison finale » cochée) ; il n'a alors plus rien à livrer et son reste à facturer est la quantité réceptionnée moins la quantité facturée ;
   2. **poste ouvert déjà partiellement réceptionné** (pas de « livraison finale », reste à livrer strictement positif) : repris sans limite de date ;
   3. **poste ouvert sans aucune réception** : repris uniquement si la commande a été **créée à partir du 01/03/2026**. Cette date se modifie dans l'écran *Valeurs par défaut* (module commandeAchat, colonne `date_creation_min_sans_reception`) et s'applique au prochain chargement.
+  4. **poste ouvert imputé sur un projet exporté** (élément d'OTP rattaché à un projet de `clean_data.project_base`, demande du 01/12/2026) : repris **sans limite de date**, même sans réception ; la commande est aussi envoyée à IFS hors de la fenêtre de `mois_anteriorite` mois (§ 14).
 
 Conséquences à connaître :
 
