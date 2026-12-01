@@ -15,6 +15,7 @@ interface Ligne {
   code: string;
   designation: string | null;
   parent_code: string | null;
+  parent_designation: string | null;
   plant: string | null;
   centre_couts: string | null;
   centre_couts_libelle: string | null;
@@ -125,7 +126,7 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
-                {[...(typeFixe ? [] : ['Type']), 'Code', 'Désignation', 'Parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts', 'Centre de coûts IFS (Transco)',
+                {[...(typeFixe ? [] : ['Type']), 'Code', 'Désignation', 'Parent dans la structure', 'Désignation du parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts', 'Centre de coûts IFS (Transco)',
                   'Centre de coûts du parent', 'Libellé centre de coûts du parent']
                   .map((h) => <TableCell key={h} sx={{ fontWeight: 600 }}>{h}</TableCell>)}
               </TableRow>
@@ -137,6 +138,7 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
                   <TableCell sx={{ fontFamily: 'monospace' }}>{r.code}</TableCell>
                   <TableCell>{r.designation}</TableCell>
                   <TableCell sx={{ fontFamily: 'monospace' }}>{r.parent_code}</TableCell>
+                  <TableCell>{r.parent_designation}</TableCell>
                   <TableCell>{r.plant}</TableCell>
                   <TableCell sx={{ fontFamily: 'monospace' }}>
                     {r.centre_couts ?? <Chip size="small" color="warning" label="Aucun" />}

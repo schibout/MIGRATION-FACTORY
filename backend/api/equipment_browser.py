@@ -570,21 +570,34 @@ def importer_liens():
 # Controle Maintenance > Centres de couts : postes techniques et equipements actifs de la
 # structure envoyee a IFS (equipment_functional / equipment_serial), donnees IH02 (maintenance_object, saisie comprise) et libelle du centre de couts (cskt F).
 CENTRES_COUTS = """
-WITH cc AS (
-    -- un seul objet par code (ex. poste T095 en double) : la saisie manuelle d'abord
-    SELECT DISTINCT ON (o.object_type, o.code)
-           o.object_type, o.code, o.designation, p.code AS parent_code, o.plant,
-           NULLIF(trim(o.cost_center), '') AS centre_couts,
-           NULLIF(trim(p.cost_center), '') AS parent_centre_couts
-      FROM clean_data.maintenance_object o
-      LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
-     WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
-       -- seulement les objets de la structure envoyee a IFS (exports Structure Maintenance)
-       AND CASE o.object_type
-             WHEN 'FUNC_LOC' THEN EXISTS (SELECT 1 FROM clean_data.equipment_functional f WHERE f.mch_code = o.code)
-             ELSE EXISTS (SELECT 1 FROM clean_data.equipment_serial s WHERE s.mch_code = o.code)
-           END
-     ORDER BY o.object_type, o.code, (o.updated_by IS NULL), o.id DESC
+-- objets de la structure envoyee a IFS et leur parent dans cette structure (sup_mch_code) ;
+-- un objet present a plusieurs endroits (ex. poste T095) : le premier (equipment_object_seq)
+WITH struct AS (
+    (SELECT DISTINCT ON (mch_code) 'FUNC_LOC' AS object_type, mch_code AS code, sup_mch_code AS parent_code
+       FROM clean_data.equipment_functional ORDER BY mch_code, equipment_object_seq)
+    UNION ALL
+    (SELECT DISTINCT ON (mch_code) 'EQUIPMENT', mch_code, sup_mch_code
+       FROM clean_data.equipment_serial ORDER BY mch_code, equipment_object_seq)
+),
+-- donnees IH02 (saisie comprise) : un seul objet par code, la saisie manuelle d'abord
+mo AS (
+    SELECT DISTINCT ON (object_type, code) object_type, code, designation, plant,
+           NULLIF(trim(cost_center), '') AS centre_couts
+      FROM clean_data.maintenance_object
+     WHERE object_type IN ('FUNC_LOC', 'EQUIPMENT') AND is_active
+     ORDER BY object_type, code, (updated_by IS NULL), id DESC
+),
+-- parent : poste technique ou equipement (poste d'abord si un code existe dans les deux)
+parent AS (
+    SELECT DISTINCT ON (code) code, designation, centre_couts FROM mo ORDER BY code, object_type DESC
+),
+cc AS (
+    SELECT s.object_type, s.code, o.designation, s.parent_code, p.designation AS parent_designation,
+           o.plant, o.centre_couts,
+           p.centre_couts AS parent_centre_couts
+      FROM struct s
+      JOIN mo o ON o.object_type = s.object_type AND o.code = s.code
+      LEFT JOIN parent p ON p.code = s.parent_code
 ),
 -- libelle le plus recent par centre de couts, calcule une fois (LATERAL par ligne : 7 s)
 lib AS (
@@ -654,7 +667,8 @@ def centres_couts_excel():
         f'SELECT * FROM ({CENTRES_COUTS}) x {clause} ORDER BY object_type DESC, code'),
         params).mappings().all()
     entetes = [('object_type', 'Type'), ('code', 'Code'), ('designation', 'Désignation'),
-               ('parent_code', 'Parent'), ('plant', 'Division'),
+               ('parent_code', 'Parent dans la structure'), ('parent_designation', 'Désignation du parent'),
+               ('plant', 'Division'),
                ('centre_couts', 'Centre de coûts'), ('centre_couts_libelle', 'Libellé centre de coûts'),
                ('centre_couts_ifs', 'Centre de coûts IFS (Transco)'),
                ('parent_centre_couts', 'Centre de coûts du parent'),
