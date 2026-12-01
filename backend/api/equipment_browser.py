@@ -588,9 +588,14 @@ lib AS (
      WHERE mandt = '700' AND spras = 'F'
      ORDER BY kostl, datbi DESC
 )
-SELECT cc.*, lib.ktext AS centre_couts_libelle, plib.ktext AS parent_centre_couts_libelle
+SELECT cc.*, lib.ktext AS centre_couts_libelle, tr.target_value AS centre_couts_ifs,
+       plib.ktext AS parent_centre_couts_libelle
   FROM cc
   LEFT JOIN lib ON lib.kostl = cc.centre_couts
+  -- centre de couts IFS = Transco COST_CENTER SAP -> IFS (migration 105, un code IFS par code SAP)
+  LEFT JOIN public."TranscodificationTable" tr
+         ON tr.category = 'COST_CENTER' AND tr.source_system = 'SAP' AND tr.target_system = 'IFS'
+        AND tr.is_active AND tr.source_value = cc.centre_couts
   LEFT JOIN lib plib ON plib.kostl = cc.parent_centre_couts
 """
 TYPES_OBJET = {'FUNC_LOC': 'Poste technique', 'EQUIPMENT': 'Équipement'}
@@ -646,6 +651,7 @@ def centres_couts_excel():
     entetes = [('object_type', 'Type'), ('code', 'Code'), ('designation', 'Désignation'),
                ('parent_code', 'Parent'), ('plant', 'Division'),
                ('centre_couts', 'Centre de coûts'), ('centre_couts_libelle', 'Libellé centre de coûts'),
+               ('centre_couts_ifs', 'Centre de coûts IFS (Transco)'),
                ('parent_centre_couts', 'Centre de coûts du parent'),
                ('parent_centre_couts_libelle', 'Libellé centre de coûts du parent')]
     lignes = [[TYPES_OBJET.get(r[c], r[c]) if c == 'object_type' else r[c] for c, _ in entetes] for r in rows]

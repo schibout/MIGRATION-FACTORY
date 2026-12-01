@@ -18,6 +18,7 @@ interface Ligne {
   plant: string | null;
   centre_couts: string | null;
   centre_couts_libelle: string | null;
+  centre_couts_ifs: string | null;
   parent_centre_couts: string | null;
   parent_centre_couts_libelle: string | null;
 }
@@ -112,6 +113,9 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
           onClick={() => exporter(type ? { type } : {})}>
           Exporter toutes les lignes
         </Button>
+        <Button variant="contained" startIcon={<FileDownload />} disabled={exporting} onClick={() => exporter({})}>
+          Export complet (postes et équipements)
+        </Button>
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -121,7 +125,7 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
-                {[...(typeFixe ? [] : ['Type']), 'Code', 'Désignation', 'Parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts',
+                {[...(typeFixe ? [] : ['Type']), 'Code', 'Désignation', 'Parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts', 'Centre de coûts IFS (Transco)',
                   'Centre de coûts du parent', 'Libellé centre de coûts du parent']
                   .map((h) => <TableCell key={h} sx={{ fontWeight: 600 }}>{h}</TableCell>)}
               </TableRow>
@@ -138,6 +142,7 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
                     {r.centre_couts ?? <Chip size="small" color="warning" label="Aucun" />}
                   </TableCell>
                   <TableCell>{r.centre_couts_libelle}</TableCell>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.centre_couts_ifs}</TableCell>
                   <TableCell sx={{ fontFamily: 'monospace' }}>{r.parent_centre_couts}</TableCell>
                   <TableCell>{r.parent_centre_couts_libelle}</TableCell>
                 </TableRow>
