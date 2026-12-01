@@ -22,11 +22,16 @@ interface Ligne {
 interface Compteurs { postes: number; equipements: number; postes_sans_cc: number; equipements_sans_cc: number }
 
 const TYPES: Record<string, string> = { FUNC_LOC: 'Poste technique', EQUIPMENT: 'Équipement' };
+const TYPES_SANS_CC: Record<string, string> = {
+  FUNC_LOC: 'Postes techniques sans centre de coûts', EQUIPMENT: 'Équipements sans centre de coûts',
+};
 
 const MaintenanceCentresCoutsPage: React.FC = () => {
   const navigate = useNavigate();
   const [urlParams] = useSearchParams();  // cartes Controles : ?type=FUNC_LOC|EQUIPMENT&sans_cc=1
-  const [type, setType] = useState(urlParams.get('type') ?? '');
+  // Ouverte depuis une carte : liste dediee a un seul type d'objet.
+  const typeFixe = TYPES_SANS_CC[urlParams.get('type') ?? ''] ? urlParams.get('type')! : '';
+  const [type, setType] = useState(typeFixe);
   const [sansCc, setSansCc] = useState(urlParams.get('sans_cc') === '1');
   const [search, setSearch] = useState('');
   const [searchDebounced, setSearchDebounced] = useState('');
@@ -80,16 +85,20 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
   return (
     <Box sx={{ p: 3 }}>
       <Button startIcon={<ArrowBack />} onClick={() => navigate('/maintenance/controles')} sx={{ mb: 1 }}>Contrôles maintenance</Button>
-      <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>Centres de coûts</Typography>
+      <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>{TYPES_SANS_CC[typeFixe] ?? 'Centres de coûts'}</Typography>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-        Postes techniques et équipements actifs de la structure de maintenance, avec leur centre de coûts.
+        {typeFixe === 'FUNC_LOC' ? 'Postes techniques' : typeFixe === 'EQUIPMENT' ? 'Équipements' : 'Postes techniques et équipements'}
+        {' '}actifs de la structure de maintenance, avec leur centre de coûts.
       </Typography>
 
       <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }} alignItems="center">
-        {chip(`Tous · ${nb(compteurs ? compteurs.postes + compteurs.equipements : 0)}`, !type, () => setType(''))}
-        {chip(`Postes techniques · ${nb(compteurs?.postes)}`, type === 'FUNC_LOC', () => setType('FUNC_LOC'))}
-        {chip(`Équipements · ${nb(compteurs?.equipements)}`, type === 'EQUIPMENT', () => setType('EQUIPMENT'))}
-        {chip(`Sans centre de coûts · ${nb(compteurs ? compteurs.postes_sans_cc + compteurs.equipements_sans_cc : 0)}`,
+        {!typeFixe && <>
+          {chip(`Tous · ${nb(compteurs ? compteurs.postes + compteurs.equipements : 0)}`, !type, () => setType(''))}
+          {chip(`Postes techniques · ${nb(compteurs?.postes)}`, type === 'FUNC_LOC', () => setType('FUNC_LOC'))}
+          {chip(`Équipements · ${nb(compteurs?.equipements)}`, type === 'EQUIPMENT', () => setType('EQUIPMENT'))}
+        </>}
+        {chip(`Sans centre de coûts · ${nb(!compteurs ? 0 : typeFixe === 'FUNC_LOC' ? compteurs.postes_sans_cc
+          : typeFixe === 'EQUIPMENT' ? compteurs.equipements_sans_cc : compteurs.postes_sans_cc + compteurs.equipements_sans_cc)}`,
           sansCc, () => setSansCc(!sansCc), 'warning')}
         <TextField size="small" placeholder="Rechercher (code, désignation, centre de coûts…)" value={search}
           onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 320 }} />
@@ -110,14 +119,14 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
-                {['Type', 'Code', 'Désignation', 'Parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts']
+                {[...(typeFixe ? [] : ['Type']), 'Code', 'Désignation', 'Parent', 'Division', 'Centre de coûts', 'Libellé centre de coûts']
                   .map((h) => <TableCell key={h} sx={{ fontWeight: 600 }}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.map((r) => (
                 <TableRow key={`${r.object_type}-${r.code}`} hover>
-                  <TableCell>{TYPES[r.object_type]}</TableCell>
+                  {!typeFixe && <TableCell>{TYPES[r.object_type]}</TableCell>}
                   <TableCell sx={{ fontFamily: 'monospace' }}>{r.code}</TableCell>
                   <TableCell>{r.designation}</TableCell>
                   <TableCell sx={{ fontFamily: 'monospace' }}>{r.parent_code}</TableCell>

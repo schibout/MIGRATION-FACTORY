@@ -571,11 +571,14 @@ def importer_liens():
 # structure IH02 (maintenance_object, saisie comprise) et libelle du centre de couts (cskt F).
 CENTRES_COUTS = """
 WITH cc AS (
-    SELECT o.object_type, o.code, o.designation, p.code AS parent_code, o.plant,
+    -- un seul objet par code (ex. poste T095 en double) : la saisie manuelle d'abord
+    SELECT DISTINCT ON (o.object_type, o.code)
+           o.object_type, o.code, o.designation, p.code AS parent_code, o.plant,
            NULLIF(trim(o.cost_center), '') AS centre_couts
       FROM clean_data.maintenance_object o
       LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
      WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
+     ORDER BY o.object_type, o.code, (o.updated_by IS NULL), o.id DESC
 )
 SELECT cc.*, t.ktext AS centre_couts_libelle
   FROM cc
