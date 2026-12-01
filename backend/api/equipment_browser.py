@@ -579,12 +579,17 @@ WITH cc AS (
       LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
      WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
      ORDER BY o.object_type, o.code, (o.updated_by IS NULL), o.id DESC
+),
+-- libelle le plus recent par centre de couts, calcule une fois (LATERAL par ligne : 7 s)
+lib AS (
+    SELECT DISTINCT ON (kostl) kostl, ktext
+      FROM raw_data.cskt
+     WHERE mandt = '700' AND spras = 'F'
+     ORDER BY kostl, datbi DESC
 )
-SELECT cc.*, t.ktext AS centre_couts_libelle
+SELECT cc.*, lib.ktext AS centre_couts_libelle
   FROM cc
-  LEFT JOIN LATERAL (SELECT ktext FROM raw_data.cskt k
-                      WHERE k.mandt = '700' AND k.spras = 'F' AND k.kostl = cc.centre_couts
-                      ORDER BY k.datbi DESC LIMIT 1) t ON TRUE
+  LEFT JOIN lib ON lib.kostl = cc.centre_couts
 """
 TYPES_OBJET = {'FUNC_LOC': 'Poste technique', 'EQUIPMENT': 'Équipement'}
 
