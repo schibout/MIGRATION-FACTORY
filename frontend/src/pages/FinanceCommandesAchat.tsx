@@ -204,7 +204,12 @@ const FinanceCommandesAchat: React.FC = () => {
         setIfs(res.data);
         setSync(res.data.sync);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        // Synchronisation en cours : le suivi recharge la liste à la fin
+        setSync(err.response.data.sync);
+        return;
+      }
       console.error("Erreur chargement commandes d'achat:", err);
       setError("Erreur lors du chargement des commandes d'achat");
     } finally {

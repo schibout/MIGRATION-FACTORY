@@ -597,9 +597,21 @@ def _ca_date(v):
         return v
 
 
+def _ca_en_cours():
+    """409 immediat pendant une synchro : le rechargement vide les tables (TRUNCATE,
+    verrou exclusif jusqu'a la fin), une lecture attendrait 30 s puis echouerait."""
+    status = _read_status('commande_achat')
+    if status and status.get('status') == 'running':
+        return jsonify({'error': 'Chargement en cours : la liste sera affichée à la fin.',
+                        'sync': status}), 409
+    return None
+
+
 @finance_blueprint.route('/commandes-achat', methods=['GET'])
 @jwt_required()
 def list_commandes_achat():
+    if (en_cours := _ca_en_cours()):
+        return en_cours
     page = max(int(request.args.get('page', 1)), 1)
     page_size = min(max(int(request.args.get('page_size', 50)), 1), 500)
     clause, params = _ca_filtres()
@@ -665,6 +677,8 @@ def _ca_ifs_requete(table):
 @finance_blueprint.route('/commandes-achat/ifs/<table>', methods=['GET'])
 @jwt_required()
 def list_commandes_achat_ifs(table):
+    if (en_cours := _ca_en_cours()):
+        return en_cours
     requete = _ca_ifs_requete(table)
     if requete is None:
         return jsonify({'error': f'Onglet inconnu : {table}'}), 404
