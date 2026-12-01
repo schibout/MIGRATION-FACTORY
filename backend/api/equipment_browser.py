@@ -14,6 +14,9 @@ api/maintenance_hierarchy.py (/maintenance/equipment...).
   PUT /api/v1/maintenance/equipment-browser/<equnr>/numero-serie  saisie (maintenance_object)
   PUT /api/v1/maintenance/equipment-browser/<equnr>/article       saisie (maintenance_object)
   POST /api/v1/maintenance/equipment-browser/import-liens       fichier Excel equipement / article / serie
+  GET /api/v1/maintenance/equipment-browser/centres-couts       postes techniques et equipements actifs
+                                                             avec centre de couts (search, sans_cc=1)
+  GET /api/v1/maintenance/equipment-browser/centres-couts.xlsx  meme selection, pour le controle de gestion
 
 Filtres : search, une cle par facette (valeurs separees par des virgules, VIDE =
 valeur absente), anomalie (cle d'ANOMALIES ou 'toutes').
@@ -562,3 +565,78 @@ def importer_liens():
                 else 'Ni article ni n° de série'} for c in cles if c not in maj]
     return jsonify({'lignes': len(liens), 'mis_a_jour': len(maj), 'articles_hors_sap': hors_sap,
                     'rejets': sorted(rejets, key=lambda x: x['ligne'])})
+
+
+# Controle Maintenance > Centres de couts : postes techniques et equipements actifs de la
+# structure IH02 (maintenance_object, saisie comprise) et libelle du centre de couts (cskt F).
+CENTRES_COUTS = """
+WITH cc AS (
+    SELECT o.object_type, o.code, o.designation, p.code AS parent_code, o.plant,
+           NULLIF(trim(o.cost_center), '') AS centre_couts
+      FROM clean_data.maintenance_object o
+      LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
+     WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
+)
+SELECT cc.*, t.ktext AS centre_couts_libelle
+  FROM cc
+  LEFT JOIN LATERAL (SELECT ktext FROM raw_data.cskt k
+                      WHERE k.mandt = '700' AND k.spras = 'F' AND k.kostl = cc.centre_couts
+                      ORDER BY k.datbi DESC LIMIT 1) t ON TRUE
+"""
+TYPES_OBJET = {'FUNC_LOC': 'Poste technique', 'EQUIPMENT': 'Équipement'}
+
+
+def _filtres_cc():
+    where, params = [], {}
+    if request.args.get('sans_cc') == '1':
+        where.append('centre_couts IS NULL')
+    if request.args.get('type') in TYPES_OBJET:
+        where.append('object_type = :type')
+        params['type'] = request.args['type']
+    search = (request.args.get('search') or '').strip()
+    if search:
+        where.append('(code ILIKE :s OR designation ILIKE :s OR parent_code ILIKE :s '
+                     'OR centre_couts ILIKE :s OR centre_couts_libelle ILIKE :s)')
+        params['s'] = f'%{search}%'
+    return ('WHERE ' + ' AND '.join(where)) if where else '', params
+
+
+@equipment_browser_blueprint.route('/centres-couts', methods=['GET'])
+@jwt_required()
+def centres_couts():
+    page = max(int(request.args.get('page', 1)), 1)
+    page_size = min(max(int(request.args.get('page_size', 50)), 1), 500)
+    clause, params = _filtres_cc()
+    rows = db.session.execute(text(
+        f'SELECT *, count(*) OVER () AS total_lignes FROM ({CENTRES_COUTS}) x {clause} '
+        'ORDER BY object_type DESC, code LIMIT :limit OFFSET :offset'),
+        {**params, 'limit': page_size, 'offset': (page - 1) * page_size}).mappings().all()
+    compteurs = db.session.execute(text(
+        f"SELECT count(*) FILTER (WHERE object_type = 'FUNC_LOC') AS postes, "
+        f"count(*) FILTER (WHERE object_type = 'EQUIPMENT') AS equipements, "
+        f"count(*) FILTER (WHERE object_type = 'FUNC_LOC' AND centre_couts IS NULL) AS postes_sans_cc, "
+        f"count(*) FILTER (WHERE object_type = 'EQUIPMENT' AND centre_couts IS NULL) AS equipements_sans_cc "
+        f"FROM ({CENTRES_COUTS}) x")).mappings().one()
+    out = [{k: v for k, v in r.items() if k != 'total_lignes'} for r in rows]
+    return jsonify({'rows': out, 'total': rows[0]['total_lignes'] if rows else 0,
+                    'compteurs': dict(compteurs)})
+
+
+@equipment_browser_blueprint.route('/centres-couts.xlsx', methods=['GET'])
+@jwt_required()
+def centres_couts_excel():
+    from openpyxl import Workbook
+
+    from api.finance import _envoyer, _feuille_tableau
+
+    clause, params = _filtres_cc()
+    rows = db.session.execute(text(
+        f'SELECT * FROM ({CENTRES_COUTS}) x {clause} ORDER BY object_type DESC, code'),
+        params).mappings().all()
+    entetes = [('object_type', 'Type'), ('code', 'Code'), ('designation', 'Désignation'),
+               ('parent_code', 'Parent'), ('plant', 'Division'),
+               ('centre_couts', 'Centre de coûts'), ('centre_couts_libelle', 'Libellé centre de coûts')]
+    lignes = [[TYPES_OBJET.get(r[c], r[c]) if c == 'object_type' else r[c] for c, _ in entetes] for r in rows]
+    wb = Workbook()
+    _feuille_tableau(wb.active, 'Centres de couts', entetes, lignes, set())
+    return _envoyer(wb, 'sans_centre_couts' if request.args.get('sans_cc') == '1' else 'centres_couts')
