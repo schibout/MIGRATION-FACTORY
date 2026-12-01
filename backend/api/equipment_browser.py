@@ -568,7 +568,7 @@ def importer_liens():
 
 
 # Controle Maintenance > Centres de couts : postes techniques et equipements actifs de la
-# structure IH02 (maintenance_object, saisie comprise) et libelle du centre de couts (cskt F).
+# structure envoyee a IFS (equipment_functional / equipment_serial), donnees IH02 (maintenance_object, saisie comprise) et libelle du centre de couts (cskt F).
 CENTRES_COUTS = """
 WITH cc AS (
     -- un seul objet par code (ex. poste T095 en double) : la saisie manuelle d'abord
@@ -579,6 +579,11 @@ WITH cc AS (
       FROM clean_data.maintenance_object o
       LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
      WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
+       -- seulement les objets de la structure envoyee a IFS (exports Structure Maintenance)
+       AND CASE o.object_type
+             WHEN 'FUNC_LOC' THEN EXISTS (SELECT 1 FROM clean_data.equipment_functional f WHERE f.mch_code = o.code)
+             ELSE EXISTS (SELECT 1 FROM clean_data.equipment_serial s WHERE s.mch_code = o.code)
+           END
      ORDER BY o.object_type, o.code, (o.updated_by IS NULL), o.id DESC
 ),
 -- libelle le plus recent par centre de couts, calcule une fois (LATERAL par ligne : 7 s)

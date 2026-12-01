@@ -91,7 +91,7 @@ const MaintenanceCentresCoutsPage: React.FC = () => {
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>{TYPES_SANS_CC[typeFixe] ?? 'Centres de coûts'}</Typography>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
         {typeFixe === 'FUNC_LOC' ? 'Postes techniques' : typeFixe === 'EQUIPMENT' ? 'Équipements' : 'Postes techniques et équipements'}
-        {' '}actifs de la structure de maintenance, avec leur centre de coûts.
+        {' '}de la structure de maintenance envoyée à IFS, avec leur centre de coûts.
       </Typography>
 
       <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }} alignItems="center">
