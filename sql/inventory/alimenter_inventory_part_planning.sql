@@ -170,9 +170,12 @@ BEGIN
         public.get_default_value('clean_data.invent_part_plan', 'sched_capacity_db') as sched_capacity_db
         
     FROM raw_data.mara mara
-    INNER JOIN raw_data.marc marc
+    -- LEFT JOIN (2026-12-01) : les IBAU, sans vue MARC, ont une inventory_part
+    -- (site SJ) et donc leur ligne de planification (valeurs MARC par defaut)
+    LEFT JOIN raw_data.marc marc
         ON mara.matnr = marc.matnr
         AND marc.mandt = '700'
+        AND marc.werks IN ('9200', '9000')
 
     WHERE
         -- Mandant SAP, comme alimenter_inventory_part(). Sans ce filtre, un meme
@@ -191,7 +194,7 @@ BEGIN
         -- Sites Trimet : meme perimetre que alimenter_inventory_part().
         -- 9100 retire : il retombait sur le contract 'SJ' par defaut et
         -- fabriquait des cles (SJ, part_no) en doublon de celles du site 9200.
-        AND marc.werks IN ('9200', '9000')
+        AND (marc.matnr IS NOT NULL OR mara.mtart = 'IBAU')
         AND mara.lvorm IS NULL   -- Non supprimés
         AND TRIM(mara.matnr) != ''
         -- Aucune ligne de planification sans son inventory_part : c'est la

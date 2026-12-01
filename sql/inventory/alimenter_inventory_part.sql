@@ -237,14 +237,17 @@ BEGIN
         ON mara.matnr = makt.matnr 
         AND makt.mandt = '700'
         AND makt.spras = 'F'
-    INNER JOIN raw_data.marc marc 
+    -- LEFT JOIN (2026-12-01) : les IBAU n'ont aucune vue MARC et doivent avoir une
+    -- inventory part (site SJ par le CASE contract, champs MARC vides)
+    LEFT JOIN raw_data.marc marc
         ON mara.matnr = marc.matnr
         AND marc.mandt = '700'
+        AND marc.werks IN ('9200', '9000')
     -- (plus de jointure raw_data.mbew : le controle des prix SAP n'est plus lu,
     --  cf. INVENTORY_VALUATION_METHOD_DB ci-dessus)
 
     WHERE
-        marc.werks IN ('9200', '9000')
+        (marc.matnr IS NOT NULL OR mara.mtart = 'IBAU')
         AND mara.lvorm IS NULL
         AND TRIM(mara.matnr) != ''
         -- Types de service exclus de l'article d'inventaire : DIEN (prestation de

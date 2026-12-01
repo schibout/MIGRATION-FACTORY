@@ -87,16 +87,14 @@ BEGIN
     )
     SELECT DISTINCT
         -- CONTRACT: 9200 = SJ, 9000 = CS
-        CASE
-            WHEN marc.werks = '9200' THEN 'SJ'
-            WHEN marc.werks = '9000' THEN 'CS'
-            ELSE 'SJ'
-        END as contract,
+        -- (2200, IBAU et article sans vue MARC Trimet : SJ, cf. LATERAL site)
+        site.contract as contract,
         -- PART_NO: numero_article SAP (pas de transcodification, l'article garde son ID)
         SUBSTRING(TRIM(LTRIM(ifs.numero_article, '0')), 1, 25) as part_no,
         -- DESCRIPTION: MAKT.MAKTX (FR) sinon MARA.MATNR
         -- Libelle FR si disponible, sinon designation du referentiel, sinon le numero SAP
-        SUBSTRING(COALESCE(NULLIF(TRIM(makt.maktx), ''), NULLIF(TRIM(ifs.designation), ''), mara.matnr), 1, 200) as description,
+        -- puis celle de part_catalog (article absent de SAP : fichier ou numero)
+        SUBSTRING(COALESCE(NULLIF(TRIM(makt.maktx), ''), NULLIF(TRIM(ifs.designation), ''), pc.description), 1, 200) as description,
         -- ENG_ATTRIBUTE: vide
         public.get_default_value('clean_data.purchase_part', 'eng_attribute') as eng_attribute,
         -- NOTE_ID: vide (numeric)
@@ -120,15 +118,11 @@ BEGIN
             WHEN mara.ersda IS NOT NULL AND mara.ersda <> '' THEN TO_DATE(mara.ersda, 'YYYYMMDD')
             ELSE NULL
         END as date_cre,
-        -- INVENTORY_FLAG / _DB: si type IBAU/DIEN/NLAG => N (No), sinon Y (Yes)
-        CASE
-            WHEN mara.mtart IN ('IBAU', 'DIEN', 'NLAG') THEN 'No'
-            ELSE 'Yes'
-        END as inventory_flag,
-        CASE
-            WHEN mara.mtart IN ('IBAU', 'DIEN', 'NLAG') THEN 'N'
-            ELSE 'Y'
-        END as inventory_flag_db,
+        -- INVENTORY_FLAG / _DB (2026-12-01) : Y si l'article a une inventory part
+        -- sur ce site (IBAU compris), sinon N. alimenter_inventory_part() est
+        -- appelee avant (etl_modules/etl_inventory_part.py).
+        CASE WHEN stock.oui THEN 'Yes' ELSE 'No' END as inventory_flag,
+        CASE WHEN stock.oui THEN 'Y' ELSE 'N' END as inventory_flag_db,
         -- NOTE_TEXT: vide
         public.get_default_value('clean_data.purchase_part', 'note_text') as note_text,
         -- QC_DATE: vide
@@ -137,6 +131,7 @@ BEGIN
         -- UOM (SAP->IFS), repli sur '*' si l'unité SAP n'est pas transcodée.
         SUBSTRING(COALESCE(
             public.get_transcodification('UOM', NULLIF(UPPER(TRIM(COALESCE(NULLIF(mara.bstme, ''), mara.meins))), '')),
+            pc.unit_code,  -- article absent de SAP : unite de part_catalog
             '*'
         ), 1, 10) as default_buy_unit_meas,
         -- OVER_DELIVERY_TOLERANCE: 0
@@ -205,9 +200,13 @@ BEGIN
         public.get_default_value('clean_data.purchase_part', 'objid') as objid,
         -- STD_NAME_ID: vide
         public.get_default_value('clean_data.purchase_part', 'std_name_id') as std_name_id
-    -- Perimetre Finance > Articles present dans SAP, hors suppression (sql/articleSap/v_article_perimetre_sap.sql)
+    -- Tout le perimetre Finance > Articles (sql/articleSap/v_article_perimetre_sap.sql)
     FROM clean_data.v_article_perimetre_sap ifs
-    INNER JOIN raw_data.mara mara
+    -- Table de base : tout article de part_catalog a une purchase part (2026-12-01)
+    INNER JOIN clean_data.part_catalog pc
+        ON pc.part_no = SUBSTRING(TRIM(LTRIM(ifs.numero_article, '0')), 1, 25)
+    -- LEFT JOIN : article absent de SAP ou marque pour suppression repris quand meme
+    LEFT JOIN raw_data.mara mara
         ON mara.matnr::text = ifs.numero_article
         AND mara.mandt = '700'
     -- LEFT JOIN volontaire : un article sans libelle FR doit quand meme etre repris
@@ -215,28 +214,27 @@ BEGIN
         ON mara.matnr = makt.matnr
         AND makt.mandt = '700'
         AND makt.spras = 'F'
-    -- LEFT JOIN : les IBAU n'ont aucune vue MARC et ont une purchase part en UAT
-    -- (2026-11-27, regle IFS « kits et composants dans Purchasing ») : site SJ,
-    -- INVENTORY_FLAG = N (CASE plus haut)
+    -- Sites Trimet dans la jointure : un article sans vue MARC sur ces sites
+    -- (IBAU, absent de SAP, autre division) garde une ligne, site SJ.
     LEFT JOIN raw_data.marc marc
         ON mara.matnr = marc.matnr
         AND marc.mandt = '700'
-    WHERE
-        (marc.werks IN ('9200', '9000', '2200')
-         OR (marc.matnr IS NULL AND mara.mtart = 'IBAU'))
+        AND marc.werks IN ('9200', '9000', '2200')
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN marc.werks = '9000' THEN 'CS' ELSE 'SJ' END AS contract
+    ) site
+    CROSS JOIN LATERAL (
+        SELECT EXISTS (SELECT 1 FROM clean_data.inventory_part ip
+                        WHERE ip.part_no = pc.part_no AND ip.contract = site.contract) AS oui
+    ) stock
         -- Perimetre = TOUT le catalogue (demande explicite du 2026-09-18) : chaque
         -- article de part_catalog doit exister en purchase_part sur chacun de ses
         -- sites. Plus de filtre sur le type d'approvisionnement (marc.beskz F/X
         -- ecartait ~5 200 articles a beskz vide ou 'E') ni d'exclusion des
         -- articles de vente (330 articles, qui ont desormais a la fois une
         -- sales_part et une purchase_part).
-        AND mara.lvorm IS NULL
-        AND TRIM(mara.matnr) != ''
-        -- Garantir que l'article existe dans part_catalog (table de base) avant insertion
-        AND EXISTS (
-            SELECT 1 FROM clean_data.part_catalog pc
-            WHERE pc.part_no = SUBSTRING(TRIM(LTRIM(ifs.numero_article, '0')), 1, 25)
-        )
+        -- 2026-12-01 : plus d'exclusion des articles marques pour suppression
+        -- ni absents de SAP (tout part_catalog a une purchase part)
     ORDER BY contract, part_no;
     GET DIAGNOSTICS v_count_inserted = ROW_COUNT;
     v_end_time := CURRENT_TIMESTAMP;
