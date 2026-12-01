@@ -70,6 +70,7 @@ WITH base AS (
            t.charge,
            t.nb_intervenants,
            t.organisation_maintenance,
+           t.groupe_ressources,
            clean_data.pe_num(t.plan_entretien)          AS plan_num,
            upper(btrim(COALESCE(t.frequence, '')))      AS freq_norm
     FROM raw_data.pe_tools t
@@ -92,5 +93,6 @@ SELECT c.raw_id, c.poste_technique, c.groupe_de_gamme, c.compteur_de_gamme, c.fr
        END AS pm_no,
        -- en DERNIERE position : CREATE OR REPLACE VIEW refuse d'inserer une
        -- colonne au milieu ("cannot change name of view column")
-       c.organisation_maintenance
+       c.organisation_maintenance,
+       c.groupe_ressources   -- migration 127, colonne « Groupe ressource » du fichier
 FROM counted c;

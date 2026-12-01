@@ -29,9 +29,9 @@ BEGIN
         row_number() OVER (PARTITION BY s.pm_no ORDER BY s.raw_id) AS work_list_no,
         v_demand_type,
         v_demand_type_db,
-        -- Groupe ressources = organisation de maintenance de l'action (pm_action.org_code :
-        -- organisation du fichier PE Tools, sinon valeur par defaut)
-        p.org_code                                      AS resource_group,
+        -- Groupe ressources du fichier PE Tools (plus precis que l'organisation),
+        -- repli sur l'organisation de l'action (pm_action.org_code) s'il est vide
+        COALESCE(NULLIF(btrim(s.groupe_ressources), ''), p.org_code) AS resource_group,
         clean_data.pe_num(s.charge)                     AS planned_hours,     -- colonne "Charge"
         clean_data.pe_num(s.nb_intervenants)            AS planned_quantity   -- colonne "Nombre intervenants"
     FROM clean_data.v_pm_source s
