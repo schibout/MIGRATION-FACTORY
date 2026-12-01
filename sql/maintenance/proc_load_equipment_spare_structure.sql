@@ -35,6 +35,9 @@
 --   Une ligne exige un kit ET un composant (colonnes NOT NULL) : un article
 --   sans nomenclature ni parent ne sort pas. Parent et composant doivent être
 --   dans le périmètre, donc dans part_catalog.
+--   2026-11-27 : filtre sur clean_data.v_article_perimetre_sap (présents dans SAP,
+--   non marqués pour suppression), base de part_catalog : sans cela 35 kits ou
+--   composants hors catalogue étaient exportés.
 --
 -- Toutes catégories de poste (L, N, X...), comme equipment_object_spare.
 --   Un même composant à plusieurs positions d'une
@@ -114,8 +117,8 @@ BEGIN
             WHERE b.object_type = 'BOM_ITEM'
               AND b.is_active
               AND b.quantity IS NOT NULL
-              AND a.code IN (SELECT numero_article FROM clean_data.article_perimetre)
-              AND c.code IN (SELECT numero_article FROM clean_data.article_perimetre)
+              AND a.code IN (SELECT part_no FROM clean_data.v_article_perimetre_sap)
+              AND c.code IN (SELECT part_no FROM clean_data.v_article_perimetre_sap)
             GROUP BY a.code, c.code
         ),
         edges AS (SELECT * FROM all_edges),
@@ -244,8 +247,8 @@ BEGIN
             WHERE b.object_type = 'BOM_ITEM'
               AND b.is_active
               AND b.quantity IS NOT NULL
-              AND a.code IN (SELECT numero_article FROM clean_data.article_perimetre)
-              AND c.code IN (SELECT numero_article FROM clean_data.article_perimetre)
+              AND a.code IN (SELECT part_no FROM clean_data.v_article_perimetre_sap)
+              AND c.code IN (SELECT part_no FROM clean_data.v_article_perimetre_sap)
             GROUP BY a.code, c.code
         ),
         edges AS (SELECT * FROM all_edges),
@@ -360,7 +363,7 @@ COMMENT ON PROCEDURE clean_data.load_equipment_spare_structure IS
      la nomenclature matière préparée dans IH02 (maintenance_object).
      Pièces détachées DÉCONNECTÉES : toutes les nomenclatures d''articles de IH02,
      toutes catégories (règle du 2026-11-20).
-     PÉRIMÈTRE : Finance > Articles (article_perimetre) pour le kit et le composant.
+     PÉRIMÈTRE : articles envoyés à IFS (v_article_perimetre_sap = base de part_catalog) pour le kit et le composant.
      Explosion RÉCURSIVE depuis les kits sommets (parents avant composants).
      FULL  : Truncate + rechargement complet.
      DELTA : Suppression + réinjection du sous-arbre d''une racine (p_spare_id)
