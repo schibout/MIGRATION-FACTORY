@@ -574,7 +574,8 @@ WITH cc AS (
     -- un seul objet par code (ex. poste T095 en double) : la saisie manuelle d'abord
     SELECT DISTINCT ON (o.object_type, o.code)
            o.object_type, o.code, o.designation, p.code AS parent_code, o.plant,
-           NULLIF(trim(o.cost_center), '') AS centre_couts
+           NULLIF(trim(o.cost_center), '') AS centre_couts,
+           NULLIF(trim(p.cost_center), '') AS parent_centre_couts
       FROM clean_data.maintenance_object o
       LEFT JOIN clean_data.maintenance_object p ON p.id = o.parent_id
      WHERE o.object_type IN ('FUNC_LOC', 'EQUIPMENT') AND o.is_active
@@ -587,9 +588,10 @@ lib AS (
      WHERE mandt = '700' AND spras = 'F'
      ORDER BY kostl, datbi DESC
 )
-SELECT cc.*, lib.ktext AS centre_couts_libelle
+SELECT cc.*, lib.ktext AS centre_couts_libelle, plib.ktext AS parent_centre_couts_libelle
   FROM cc
   LEFT JOIN lib ON lib.kostl = cc.centre_couts
+  LEFT JOIN lib plib ON plib.kostl = cc.parent_centre_couts
 """
 TYPES_OBJET = {'FUNC_LOC': 'Poste technique', 'EQUIPMENT': 'Équipement'}
 
@@ -643,7 +645,9 @@ def centres_couts_excel():
         params).mappings().all()
     entetes = [('object_type', 'Type'), ('code', 'Code'), ('designation', 'Désignation'),
                ('parent_code', 'Parent'), ('plant', 'Division'),
-               ('centre_couts', 'Centre de coûts'), ('centre_couts_libelle', 'Libellé centre de coûts')]
+               ('centre_couts', 'Centre de coûts'), ('centre_couts_libelle', 'Libellé centre de coûts'),
+               ('parent_centre_couts', 'Centre de coûts du parent'),
+               ('parent_centre_couts_libelle', 'Libellé centre de coûts du parent')]
     lignes = [[TYPES_OBJET.get(r[c], r[c]) if c == 'object_type' else r[c] for c, _ in entetes] for r in rows]
     wb = Workbook()
     _feuille_tableau(wb.active, 'Centres de couts', entetes, lignes, set())
