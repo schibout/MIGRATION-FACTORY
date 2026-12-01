@@ -194,7 +194,13 @@ class InventoryPartETL:
                     cursor.execute("SELECT * FROM clean_data.aligner_articles_uat()")
                     for regle, table, lignes in cursor.fetchall():
                         self._add_log_message(f"✅ Alignement UAT {table} : {regle} ({lignes} lignes)", "success")
-                    
+
+                    # Traductions anglaises (makt langue E) : reprise du module Article SAP,
+                    # desactive le 2026-12-01
+                    cursor.execute("SELECT clean_data.alimenter_part_catalog_language()")
+                    self._add_log_message(
+                        f"✅ part_catalog_language alimentee : {cursor.fetchone()[0] or 0} lignes", "success")
+
                     # Capturer les notices
                     for notice in conn_psycopg2.notices:
                         notice_text = notice.strip()

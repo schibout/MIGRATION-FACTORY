@@ -257,8 +257,9 @@ ARTICLE_SAP_TABLES = ['MARA', 'MAKT', 'MARC', 'MARD', 'MBEW', 'MVKE', 'EINA', 'E
                       'T006A', 'USR21', 'ADRP']
 # Modules ETL de etl_target_tables, executes par ordre d'execution : le module
 # Article SAP vide part_catalog, PHL / Composants (ordre 12) le completent ensuite.
-ARTICLE_MODULES = ('etl_inventory_part.py', 'etl_article_sap.py',
-                   'etl_phl_article.py', 'etl_composant_article.py')
+# Un seul chargeur d'articles depuis le 2026-12-01 : les fichiers PHL viennent d'une autre
+# application, et etl_article_sap.py / etl_phl_article.py videraient part_catalog.
+ARTICLE_MODULES = ('etl_inventory_part.py',)
 
 
 def _charger_modules(conn, key='articles_sap', noms=ARTICLE_MODULES):
