@@ -56,7 +56,7 @@ import api from '../services/api';
 // complète vient aussi de /maintenance/equipment/<id>/details (api/maintenance_hierarchy.py).
 
 type Row = Record<string, any>;
-type FacetKey = 'position' | 'categorie' | 'division' | 'poste_travail' | 'statut' | 'type_objet' | 'lien_article' | 'statut_article';
+type FacetKey = 'position' | 'categorie' | 'division' | 'poste_travail' | 'poste_responsable' | 'statut' | 'type_objet' | 'lien_article' | 'statut_article';
 type Filters = Partial<Record<FacetKey, string[]>>;
 interface Statut { code: string; libelle: string }
 interface FacetsResponse {
@@ -82,6 +82,7 @@ const FIELDS: Field[] = [
   { col: 'parent_code', lib: 'parent_designation', label: 'Parent', theme: 'Structure', mono: true, tri: true },
   { col: 'division', lib: 'division_description', label: 'Division', theme: 'Organisation', tri: true },
   { col: 'poste_travail', lib: 'poste_travail_description', label: 'Poste de travail', theme: 'Organisation', tri: true },
+  { col: 'poste_responsable', lib: 'poste_responsable_description', label: 'Poste responsable', theme: 'Organisation', tri: true },
   { col: 'zone_tri', label: 'Zone de tri', theme: 'Organisation', mono: true, tri: true },
   { col: 'fabricant', label: 'Fabricant', theme: 'Technique', tri: true },
   { col: 'modele', label: 'Modèle', theme: 'Technique', tri: true },
@@ -91,8 +92,8 @@ const FIELDS: Field[] = [
 const THEMES = Array.from(new Set(FIELDS.map((f) => f.theme)));
 
 const PRESETS: Record<string, string[]> = {
-  Essentiel: ['numero', 'description', 'article_lie', 'commentaire', 'numero_serie', 'position', 'parent_code', 'poste_travail', 'zone_tri', 'statuts'],
-  Structure: ['numero', 'description', 'position', 'parent_code', 'division', 'poste_travail', 'zone_tri'],
+  Essentiel: ['numero', 'description', 'article_lie', 'commentaire', 'numero_serie', 'position', 'parent_code', 'poste_travail', 'poste_responsable', 'zone_tri', 'statuts'],
+  Structure: ['numero', 'description', 'position', 'parent_code', 'division', 'poste_travail', 'poste_responsable', 'zone_tri'],
   Technique: ['numero', 'description', 'categorie', 'fabricant', 'modele', 'numero_serie', 'numero_inventaire'],
   Tout: FIELDS.map((f) => f.col),
 };
@@ -116,7 +117,7 @@ const StatutArticle: React.FC<{ statut?: string | null }> = ({ statut }) => {
 
 const POSITION_ICONE: Record<string, string> = { FUNC_LOC: 'Poste technique', EQUIPMENT: 'Équipement' };
 
-const COLS_KEY = 'equipements.colonnes.v2';
+const COLS_KEY = 'equipements.colonnes.v3';
 const lireColonnes = (): string[] => {
   try {
     const v = JSON.parse(localStorage.getItem(COLS_KEY) || 'null');
@@ -431,6 +432,7 @@ const FicheEquipement: React.FC<{ numero: string | null; onClose: () => void; on
             <Box sx={{ display: 'grid', gridTemplateColumns: '170px 1fr', rowGap: 0.75, columnGap: 2, mb: 1.5 }}>
               <Info label="Division" value={e.division ? `${e.division}${e.division_description ? ` — ${e.division_description}` : ''}` : null} />
               <Info label="Poste de travail" value={e.poste_travail ? `${e.poste_travail}${e.poste_travail_description ? ` — ${e.poste_travail_description}` : ''}` : null} />
+              <Info label="Poste responsable" value={e.poste_responsable ? `${e.poste_responsable}${e.poste_responsable_description ? ` — ${e.poste_responsable_description}` : ''}` : null} />
               <Info label="Zone de tri" value={e.zone_tri} mono />
               <Info label="Groupe de planification" value={details?.planner_group} />
               <Info label="Centre de coûts" value={details?.cost_center} mono />
@@ -697,10 +699,11 @@ const EquipmentPage: React.FC = () => {
       {/* Filtres */}
       <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
         <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', rowGap: 1.5 }} alignItems="center">
-          <TextField size="small" placeholder="N° équipement, description, article, série, parent…" value={search}
+          <TextField size="small" placeholder="N° équipement, description, article, série, parent, poste…" value={search}
             onChange={(e) => setSearch(e.target.value)} sx={{ width: 320 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} />
           {filtreAuto('poste_travail', 260)}
+          {filtreAuto('poste_responsable', 260)}
           {filtreAuto('statut', 240)}
           {filtreAuto('division', 220)}
           {filtreAuto('statut_article', 210)}

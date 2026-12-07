@@ -2,7 +2,8 @@
 equipements SAP (raw_data.equi, segment courant de equz, description eqkt F > N >
 autre), enrichie de la structure IH02 (clean_data.maintenance_object), de l'article
 (equi.matnr) et du type de construction (equz.submt) lus dans clean_data.article_sap,
-des statuts systeme actifs (jest + tj02t) et du poste de travail (crhd / crtx).
+des statuts systeme actifs (jest + tj02t), du poste de travail (ILOA-PPSID) et du
+poste responsable (EQUZ-GEWRK), libelles crhd / crtx.
 La fiche, la creation, la modification et la suppression restent dans
 api/maintenance_hierarchy.py (/maintenance/equipment...).
 
@@ -135,8 +136,11 @@ WITH z AS MATERIALIZED (
            NULLIF(TRIM(e.invnr), '') AS numero_inventaire,
            z.iwerk AS division,
            w.name1 AS division_description,
+           -- Poste de travail = ILOA-PPSID ; poste responsable = EQUZ-GEWRK (cf. IH02 work_center / resp_work_center)
            c.arbpl AS poste_travail,
            ct.ktext AS poste_travail_description,
+           cr.arbpl AS poste_responsable,
+           crt.ktext AS poste_responsable_description,
            NULLIF(TRIM(lo.eqfnr), '') AS zone_tri,
            COALESCE(st.statuts, '{}') AS statuts,
            CASE WHEN mo.sap_key IS NULL THEN 'HORS_STRUCTURE'
@@ -151,10 +155,12 @@ WITH z AS MATERIALIZED (
       LEFT JOIN ref ra ON ra.k = NULLIF(LTRIM(TRIM(COALESCE(mo.mo_matnr, e.matnr)), '0'), '')
       LEFT JOIN ref rc ON rc.k = z.construction
       LEFT JOIN raw_data.t001w w ON w.mandt = '700' AND w.werks = z.iwerk
-      LEFT JOIN raw_data.crhd c ON c.mandt = '700' AND c.objty = 'A' AND c.objid = z.gewrk
       -- Zone de tri (onglet Localisation de IE03) : ILOA-EQFNR
       LEFT JOIN raw_data.iloa lo ON lo.mandt = '700' AND lo.iloan = z.iloan
-      LEFT JOIN raw_data.crtx ct ON ct.mandt = '700' AND ct.objty = 'A' AND ct.objid = z.gewrk AND ct.spras = 'F'
+      LEFT JOIN raw_data.crhd c ON c.mandt = '700' AND c.objty = 'A' AND c.objid = NULLIF(TRIM(lo.ppsid), '')
+      LEFT JOIN raw_data.crtx ct ON ct.mandt = '700' AND ct.objty = 'A' AND ct.objid = NULLIF(TRIM(lo.ppsid), '') AND ct.spras = 'F'
+      LEFT JOIN raw_data.crhd cr ON cr.mandt = '700' AND cr.objty = 'A' AND cr.objid = z.gewrk
+      LEFT JOIN raw_data.crtx crt ON crt.mandt = '700' AND crt.objty = 'A' AND crt.objid = z.gewrk AND crt.spras = 'F'
      WHERE e.mandt = '700'
 ), base AS (
     -- Incoherences de l'article exporte vers IFS (n° article, sinon type de construction) :
@@ -196,6 +202,7 @@ FACETTES = {
     'categorie': ('categorie', None, "Catégorie d'équipement"),
     'division': ('division', 'division_description', 'Division'),
     'poste_travail': ('poste_travail', 'poste_travail_description', 'Poste de travail'),
+    'poste_responsable': ('poste_responsable', 'poste_responsable_description', 'Poste responsable'),
     'statut': ('statuts', None, 'Statut SAP'),
     'type_objet': ('type_objet', None, "Type d'objet"),
     'lien_article': ('lien_article', None, 'Article'),
@@ -219,7 +226,7 @@ ANOMALIES = {
 EN_FIN = "(CASE WHEN tsup THEN 2 WHEN position = 'SANS_PARENT' THEN 1 ELSE 0 END)"
 
 COLONNES = ['numero', 'description', 'article_lie', 'article', 'construction', 'categorie', 'type_objet',
-            'position', 'parent_code', 'division', 'poste_travail', 'zone_tri', 'fabricant', 'modele',
+            'position', 'parent_code', 'division', 'poste_travail', 'poste_responsable', 'zone_tri', 'fabricant', 'modele',
             'numero_serie', 'numero_inventaire', 'commentaire']
 
 
@@ -234,7 +241,8 @@ def _filtres(sauf=None):
     if search:
         where.append('(numero ILIKE :s OR description ILIKE :s OR article ILIKE :s '
                      'OR construction ILIKE :s OR modele ILIKE :s OR numero_serie ILIKE :s '
-                     'OR numero_inventaire ILIKE :s OR parent_code ILIKE :s OR zone_tri ILIKE :s)')
+                     'OR numero_inventaire ILIKE :s OR parent_code ILIKE :s OR zone_tri ILIKE :s '
+                     'OR poste_travail ILIKE :s OR poste_responsable ILIKE :s)')
         params['s'] = f'%{search}%'
     for cle, (col, _, _) in FACETTES.items():
         brut = request.args.get(cle)
@@ -306,7 +314,7 @@ def liste():
 @jwt_required()
 def facettes():
     libelles = _statut_libelles()
-    # 8 requetes sur la meme base : calculee une fois (table temporaire de la transaction)
+    # Une requete par facette sur la meme base : calculee une fois (table temporaire de la transaction)
     db.session.execute(text(f'CREATE TEMP TABLE base_tmp ON COMMIT DROP AS {BASE} SELECT * FROM base'))
     resultat = {}
     for cle, (col, lib, titre) in FACETTES.items():
@@ -368,6 +376,8 @@ def export_excel():
                ('position', 'Position dans la structure'), ('parent_code', 'Parent'),
                ('parent_designation', 'Désignation parent'), ('division', 'Division'),
                ('poste_travail', 'Poste de travail'), ('poste_travail_description', 'Libellé poste de travail'),
+               ('poste_responsable', 'Poste responsable'),
+               ('poste_responsable_description', 'Libellé poste responsable'),
                ('zone_tri', 'Zone de tri'),
                ('statuts', 'Statuts SAP'), ('fabricant', 'Fabricant'), ('modele', 'Modèle'),
                ('numero_serie', 'N° de série'), ('numero_inventaire', "N° d'inventaire"),
