@@ -67,7 +67,8 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 
-# Liste ordonnée des étapes ETL (ordre identique à sql/customerFile/compile.sh).
+# Liste ordonnée des étapes ETL (ordre identique à sql/customerFile/compile.sh,
+# puis sql/customerAddress/compile.sh).
 # Chaque entrée : (appel SQL CALL, emoji, libellé fonctionnel).
 # NB : sp_insert_customer_address_type_single_file est volontairement absente
 # (appelée en interne par l'orchestrateur). sp_update_customer_id_cascade_file
@@ -90,7 +91,6 @@ ETL_STEPS = [
     ("clean_data.sp_insert_customer_info_address_from_file_customer()", "🏠", "adresses clients"),
     ("clean_data.sp_insert_customer_address_type_from_file_customer()", "🏷️", "types d'adresses clients"),
     ("clean_data.sp_insert_cus_comm_method_from_file_customer()", "📞", "méthodes de communication"),
-    ("clean_data.sp_add_cus_comm_method_mail_phl()", "📧", "e-mails PHL (client_mail_phl)"),
     ("clean_data.sp_insert_customer_tax_info_from_file_customer()", "💰", "informations fiscales"),
     ("clean_data.sp_insert_customer_delivery_tax_info_from_file_customer()", "🚚", "informations fiscales de livraison"),
     ("clean_data.sp_insert_customer_delivery_fee_code_from_file_customer()", "💵", "codes de frais de livraison"),
@@ -106,6 +106,16 @@ ETL_STEPS = [
     ("clean_data.sp_insert_customer_credit_info_from_file_customer()", "💳", "informations de crédit"),
     ("clean_data.sp_insert_cust_ord_customer_from_file_customer()", "🛒", "informations de commande"),
     ("clean_data.sp_insert_cust_ord_customer_address_from_file_customer()", "📍", "adresses de commande"),
+    # Adresses PHL (sql/customerAddress/, 2026-12-10) : remplacent, pour les
+    # clients presents dans raw_data.client_adresse_phl, les adresses et tout
+    # ce qui s'y rattache (numerotation 01, 02... ; id_client / mnemo_adresse).
+    # Toujours en DERNIER : elles s'appuient sur les lignes chargees ci-dessus.
+    ("clean_data.sp_insert_customer_info_address_from_phl()", "🏠", "adresses PHL"),
+    ("clean_data.sp_insert_customer_info_address_type_from_phl()", "🏷️", "types d'adresses PHL"),
+    ("clean_data.sp_insert_cus_comm_method_mail_from_phl()", "📧", "e-mails PHL (client_mail_phl)"),
+    ("clean_data.sp_insert_customer_tax_tables_from_phl()", "💰", "tables fiscales des adresses PHL"),
+    ("clean_data.sp_update_cus_payment_address_from_phl()", "🏦", "adresse de paiement PHL"),
+    ("clean_data.sp_insert_cust_ord_customer_address_from_phl()", "📍", "adresses de commande PHL"),
 ]
 
 

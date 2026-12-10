@@ -82,7 +82,6 @@ files=(
     "sp_insert_customer_address_type_single_file.sql"
     "sp_insert_customer_address_type_from_file_customer.sql"
     "sp_insert_cus_comm_method_from_file_customer.sql"
-    "sp_add_cus_comm_method_mail_phl.sql"
     "sp_insert_customer_tax_info_from_file_customer.sql"
     "sp_insert_customer_delivery_tax_info_from_file_customer.sql"
     "sp_insert_customer_delivery_fee_code_from_file_customer.sql"
