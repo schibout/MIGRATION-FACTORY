@@ -90,6 +90,7 @@ ETL_STEPS = [
     ("clean_data.sp_insert_customer_info_address_from_file_customer()", "🏠", "adresses clients"),
     ("clean_data.sp_insert_customer_address_type_from_file_customer()", "🏷️", "types d'adresses clients"),
     ("clean_data.sp_insert_cus_comm_method_from_file_customer()", "📞", "méthodes de communication"),
+    ("clean_data.sp_add_cus_comm_method_mail_phl()", "📧", "e-mails PHL (client_mail_phl)"),
     ("clean_data.sp_insert_customer_tax_info_from_file_customer()", "💰", "informations fiscales"),
     ("clean_data.sp_insert_customer_delivery_tax_info_from_file_customer()", "🚚", "informations fiscales de livraison"),
     ("clean_data.sp_insert_customer_delivery_fee_code_from_file_customer()", "💵", "codes de frais de livraison"),
