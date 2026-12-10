@@ -2,17 +2,18 @@
 # -*- coding: utf-8 -*-
 
 """
-Module ETL pour le chargement des données clients depuis le fichier (raw_data.file_customer).
+Module ETL clients (raw_data.file_customer) : depuis le 2026-12-10, ne recharge
+QUE les tables d'ADRESSE clients et les moyens de communication, depuis les
+tables PHL raw_data.client_adresse_phl / client_mail_phl (sql/customerAddress/).
 
-Appelle, dans l'ordre, les procédures stockées clean_data.sp_*_from_file_customer
-qui alimentent les mêmes tables clean_data que les modules `customer` (SAP) et
-`customer_phl`. Le module est une SOURCE ALTERNATIVE : chaque procédure fait
-TRUNCATE + INSERT, on lance donc ce module seul.
+customer_info et les tables clients sans adresse (facturation, paiement,
+credit, commande) sont conservees telles quelles : les anciennes procedures
+sp_*_from_file_customer ne sont plus appelees (elles dependaient de
+raw_data.client_phl, supprimee, et des vues v_customer_source /
+v_customer_address_source, non recreees par decision de Samir).
 
-À l'image de etl_customer.py / etl_phl_customer.py : même interface run_etl(),
-même capture des NOTICE PostgreSQL, même structure de log_messages pour l'API.
-La sous-procédure sp_insert_customer_address_type_single_file n'est PAS appelée
-directement (elle l'est par l'orchestrateur sp_insert_customer_address_type_from_file_customer).
+Meme interface run_etl(), meme capture des NOTICE PostgreSQL, meme structure de
+log_messages pour l'API.
 """
 
 import os
@@ -67,49 +68,11 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 
-# Liste ordonnée des étapes ETL (ordre identique à sql/customerFile/compile.sh,
-# puis sql/customerAddress/compile.sh).
-# Chaque entrée : (appel SQL CALL, emoji, libellé fonctionnel).
-# NB : sp_insert_customer_address_type_single_file est volontairement absente
-# (appelée en interne par l'orchestrateur). sp_update_customer_id_cascade_file
-# est également absente : elle ne sert qu'à propager un changement de
-# customer_id, or ce module n'en change plus aucun.
-#
-# PAS DE RENUMÉROTATION SUR CE MODULE. Le fichier raw_data.file_customer est le
-# référentiel et porte déjà le numéro de compte IFS cible
-# (« Nouveau n° de compte IFS » -> nouveau_compte_ifs, repli num_corrige puis
-# kunnr, cf. clean_data.v_customer_source). Appeler
-# sp_renumber_all_customer_ids_file(700000) écrasait ces identifiants métier par
-# une numérotation séquentielle 700000+ et faisait perdre le travail de
-# renumérotation déjà fait dans le fichier. La procédure reste compilée
-# (sql/customerFile/) mais n'est plus appelée par le pipeline.
-# Les modules customer (SAP) et customer_phl gardent la leur : eux n'ont pas de
-# numéro IFS en source.
+# Liste ordonnee des etapes ETL (ordre identique a sql/customerAddress/compile.sh).
+# Chaque entree : (appel SQL CALL, emoji, libelle fonctionnel).
+# Clients presents dans PHL seulement : adresses numerotees 01, 02... avec
+# id_client / mnemo_adresse ; les autres clients et customer_info ne bougent pas.
 ETL_STEPS = [
-    ("clean_data.sp_insert_customer_info_from_file_customer()", "📝", "informations clients"),
-    ("clean_data.sp_insert_customer_info_cfv_from_file_customer()", "🧩", "champs personnalisés (CFV) clients"),
-    ("clean_data.sp_insert_customer_info_address_from_file_customer()", "🏠", "adresses clients"),
-    ("clean_data.sp_insert_customer_address_type_from_file_customer()", "🏷️", "types d'adresses clients"),
-    ("clean_data.sp_insert_cus_comm_method_from_file_customer()", "📞", "méthodes de communication"),
-    ("clean_data.sp_insert_customer_tax_info_from_file_customer()", "💰", "informations fiscales"),
-    ("clean_data.sp_insert_customer_delivery_tax_info_from_file_customer()", "🚚", "informations fiscales de livraison"),
-    ("clean_data.sp_insert_customer_delivery_fee_code_from_file_customer()", "💵", "codes de frais de livraison"),
-    ("clean_data.sp_insert_customer_document_tax_info_from_file_customer()", "📄", "informations fiscales document"),
-    ("clean_data.sp_insert_customer_tax_free_tax_code_from_file_customer()", "🆓", "codes fiscaux exonérés"),
-    ("clean_data.sp_insert_customer_addr_tax_number_from_file_customer()", "🔢", "numéros de taxe d'adresse"),
-    ("clean_data.sp_insert_customer_del_tax_exempt_from_file_customer()", "📋", "exemptions fiscales de livraison"),
-    ("clean_data.sp_insert_cus_ident_invoice_info_from_file_customer()", "🧾", "informations de facturation"),
-    ("clean_data.sp_insert_cus_identity_pay_info_from_file_customer()", "💳", "informations de paiement"),
-    ("clean_data.sp_insert_cus_paym_way_per_ident_from_file_customer()", "💳", "méthodes de paiement par client"),
-    ("clean_data.sp_insert_cus_payment_address_from_file_customer()", "🏦", "adresses de paiement"),
-    ("clean_data.sp_insert_payment_way_per_identity_from_file_customer()", "💳", "méthodes de paiement par identité"),
-    ("clean_data.sp_insert_customer_credit_info_from_file_customer()", "💳", "informations de crédit"),
-    ("clean_data.sp_insert_cust_ord_customer_from_file_customer()", "🛒", "informations de commande"),
-    ("clean_data.sp_insert_cust_ord_customer_address_from_file_customer()", "📍", "adresses de commande"),
-    # Adresses PHL (sql/customerAddress/, 2026-12-10) : remplacent, pour les
-    # clients presents dans raw_data.client_adresse_phl, les adresses et tout
-    # ce qui s'y rattache (numerotation 01, 02... ; id_client / mnemo_adresse).
-    # Toujours en DERNIER : elles s'appuient sur les lignes chargees ci-dessus.
     ("clean_data.sp_insert_customer_info_address_from_phl()", "🏠", "adresses PHL"),
     ("clean_data.sp_insert_customer_info_address_type_from_phl()", "🏷️", "types d'adresses PHL"),
     ("clean_data.sp_insert_cus_comm_method_mail_from_phl()", "📧", "e-mails PHL (client_mail_phl)"),
@@ -180,7 +143,7 @@ class FileCustomerETL:
         start_datetime = time.strftime('%Y-%m-%d %H:%M:%S')
         logger.info(f"Démarrage du processus ETL clients FILE - {start_datetime}")
         self._add_log_message(f"🚀 Démarrage du processus ETL clients FILE - {start_datetime}", "info")
-        self._add_log_message("📊 Traitement séquentiel des données depuis raw_data.file_customer", "info")
+        self._add_log_message("📊 Traitement séquentiel des adresses clients depuis les tables PHL", "info")
 
         total_steps = len(ETL_STEPS)
 
