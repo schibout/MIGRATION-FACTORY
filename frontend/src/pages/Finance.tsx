@@ -2,6 +2,7 @@ import {
     AccountBalance as ImmobilisationIcon,
     AccountTree as ComptesIcon,
     MenuBook as GuideIcon,
+    People as ClientIcon,
     ShoppingCart as CommandeAchatIcon,
     Store as FournisseurIcon,
     Timeline as HistoriqueIcon,
@@ -49,6 +50,12 @@ const financeItems = [
     path: '/finance/fournisseurs',
     icon: <FournisseurIcon sx={{ fontSize: 48, color: '#6d4c41' }} />,
     description: 'Fournisseurs du fichier de sélection + créés dans SAP après la date d\'arrêté (paramétrable), synchronisables depuis SAP',
+  },
+  {
+    title: 'Clients',
+    path: '/finance/clients',
+    icon: <ClientIcon sx={{ fontSize: 48, color: '#1565c0' }} />,
+    description: 'Clients AS400 et SAP du fichier des contrôleurs de gestion : N° IFS, codes TVA, termes de règlement, synchronisables depuis SAP',
   },
   {
     title: 'Articles',

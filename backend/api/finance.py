@@ -40,6 +40,12 @@ Fournisseurs (clean_data.ifs_fournisseurs_perimetre : fichier + crees dans SAP a
   GET  /api/v1/finance/fournisseurs/export.xlsx
   GET|POST /api/v1/finance/fournisseurs/sync   corps {source, date_arrete} (LFA1, LFB1,
                                          LFM1, LFBK, TIBAN, BNKA)
+Clients (classeur des controleurs, migration 148 ; clean_data.v_finance_client) :
+  GET  /api/v1/finance/clients           ?vue=clients|clients_sap|tva|codes_tva|termes ; filtres
+                                         search, origine (SAP | AS400), statut (statut SAP)
+  GET  /api/v1/finance/clients/export.xlsx  classeur au format du fichier, reimportable
+  GET|POST /api/v1/finance/clients/sync  re-extraction KNA1, KNB1, KNVV
+  POST /api/v1/finance/clients/import    remplace les 4 tables par le classeur
 Articles (clean_data.article_perimetre : article_sap, SAP_NOUVEAU = crees apres l'arrete) :
   GET  /api/v1/finance/articles          filtres search, source, types, dest, conds (JSON), logique,
                                          tri sort, dir ; colonnes de v_article_sap + destinations IFS
@@ -1507,6 +1513,424 @@ def import_fournisseurs_valides():
                                     {'d': date_validation}).scalar(),
                                 extraire=False)
     return jsonify({'import': resume, 'sync': reponse.get_json()}), code
+
+
+# ---------------------------------------------------------------------------
+# Clients (migration 148) : classeur des controleurs de gestion, 4 onglets.
+# Liste = clean_data.v_finance_client (colonnes SAP relues de KNA1/KNB1/KNVV).
+# ---------------------------------------------------------------------------
+
+CLI_SAP_TABLES = ['KNA1', 'KNB1', 'KNVV']
+# (colonne, en-tete du classeur) : libelles de l'ecran, en-tetes de l'export et de l'import
+CLI_COLONNES = [
+    ('ajout_en', 'Ajout en'), ('type_presta', 'Type de presta'), ('kunnr', 'Numéro client SAP (KUNNR)'),
+    ('cle', 'Num corrigé'), ('numero_ifs', 'Nouveau n° de compte IFS'), ('account_group', 'account_group'),
+    ('vendor_number', 'vendor_number'), ('code_tva_ifs', 'Code TVA IFS'), ('terme_reglement', 'Terme de règlement'),
+    ('name_1', 'name_1'), ('mnemonique', 'Mnémonique'), ('name_2', 'name_2'), ('name_3', 'name_3'),
+    ('name_4', 'name_4'), ('street', 'street'), ('postal_code', 'postal_code'), ('city', 'city'),
+    ('country', 'country'), ('region', 'region'), ('search_term', 'search_term'), ('telephone', 'telephone'),
+    ('fax', 'fax'), ('telephone_2', 'telephone_2'), ('teletex', 'teletex'), ('telex', 'telex'),
+    ('language', 'language'), ('tax_number_1', 'tax_number_1'), ('tax_number_2', 'tax_number_2'),
+    ('vat_number', 'vat_number'), ('siren', 'Siren'), ('email_demat', 'Adresse électronique demat'),
+    ('nom_plateforme', 'Nom de la plateforme'), ('email_contact', 'Mail de contact'), ('industry', 'industry'),
+    ('created_on', 'created_on'), ('created_by', 'created_by'), ('customer_classification', 'customer_classification'),
+    ('order_block', 'order_block'), ('delivery_block', 'delivery_block'), ('billing_block', 'billing_block'),
+    ('central_block', 'central_block'), ('deletion_flag', 'deletion_flag'), ('company_code', 'Code société (BUKRS)'),
+    ('reconciliation_account', 'reconciliation_account'), ('payment_methods', 'payment_methods'),
+    ('accounting_delete_flag', 'accounting_delete_flag'), ('accounting_created_on', 'accounting_created_on'),
+    ('accounting_created_by', 'accounting_created_by'), ('sales_organization', 'Organisation commerciale (VKORG)'),
+    ('distribution_channel', 'distribution_channel'), ('division', 'division'), ('customer_group', 'customer_group'),
+    ('sales_district', 'sales_district'), ('pricing_procedure', 'pricing_procedure'), ('incoterms_1', 'incoterms_1'),
+    ('incoterms_2', 'incoterms_2'), ('sales_delivery_block', 'sales_delivery_block'),
+    ('sales_billing_block', 'sales_billing_block'), ('sales_order_block', 'sales_order_block'),
+    ('sales_delete_flag', 'sales_delete_flag'), ('sales_created_on', 'sales_created_on'),
+    ('sales_created_by', 'sales_created_by'), ('numero_adresse', 'numero_adresse'),
+    ('association_number', 'association_number'),
+]
+# Le mnemo est l'ID client AS400 (libelle d'ecran, l'import accepte aussi « Mnémonique »)
+CLI_LIBELLE = {'origine': 'Origine', 'statut_sap': 'SAP', 'nb_adresses': 'Adresses', 'nb_mails': 'Mails',
+               **dict(CLI_COLONNES), 'mnemonique': 'Mnémo (ID AS400)'}
+# Fichiers d'adresses, de mails et de corrections (migration 149) : (colonne, en-tete du fichier)
+CLI_ADR_COLONNES = [
+    ('mnemo', 'MNEMO'), ('numero_sap', 'N°SAP'), ('numero_ifs', 'N°IFS'), ('id_client', 'ID CLIENT'),
+    ('type_adresse', 'Type adresse'), ('incoterm', 'Incoterm'), ('code_transport', 'Code Transport'),
+    ('nom', 'NOM'), ('adresse', 'ADRESSE'), ('adresse_suite', 'ADRESSE SUITE'), ('code_postal', 'CODE POSTAL'),
+    ('ville', 'VILLE'), ('pays', 'PAYS'), ('id_ville', 'ID VILLE'), ('siren', 'SIREN'), ('siret', 'SIRET'),
+    ('tva', 'TVA'), ('code_tva_ifs', 'Code TVA IFS'),
+]
+CLI_MAIL_COLONNES = [('mnemo', 'MNEMO'), ('numero_ifs', 'N°IFS'), ('id_client', 'ID CLIENT'),
+                     ('mnemo_adresse', 'MNEMO ADRESSE'), ('mail_1', 'ADRESSE MAIL.1'), ('mail_2', 'ADRESSE MAIL.2')]
+CLI_MODIF_COLONNES = [('numero_ifs', 'Nouveau n° de compte IFS'), ('name_1', 'name_1'), ('name_2', 'name_2'),
+                      ('street', 'street'), ('postal_code', 'postal_code'), ('city', 'city'), ('country', 'country')]
+CLI_ADR_LIBELLE = {**dict(CLI_ADR_COLONNES[:3]), 'client': 'Client', **dict(CLI_ADR_COLONNES[3:]),
+                   'ecart_tva': 'Écart TVA', 'nb_mails': 'Mails', 'corrigee': 'Facturation corrigée'}
+CLI_MAIL_LIBELLE = {**dict(CLI_MAIL_COLONNES[:2]), 'client': 'Client', **dict(CLI_MAIL_COLONNES[2:])}
+_CLI_AVEC_MAIL = 'COALESCE(m.mail_1, m.mail_2) IS NOT NULL'
+_CLI_BASE = (
+    '(SELECT c.*, (SELECT count(*) FROM clean_data.finance_client_adresse a '
+    'WHERE a.numero_ifs = c.numero_ifs) AS nb_adresses, '
+    '(SELECT count(*) FROM clean_data.finance_client_mail m '
+    f'WHERE m.numero_ifs = c.numero_ifs AND {_CLI_AVEC_MAIL}) AS nb_mails '
+    'FROM clean_data.v_finance_client c) v')
+CLI_TVA_LIBELLE = {'compte': 'Compte', 'nom': 'Client', 'tva_sap': 'TVA SAP', 'tva_ifs': 'TVA IFS',
+                   'libelle': 'Libellé TVA IFS', 'tva_client': 'Code TVA IFS du client', 'ecart': 'Écart'}
+CLI_CODE_TVA_LIBELLE = {'code_sap': 'SAP', 'code_ifs': 'IFS', 'libelle': 'Libellé'}
+CLI_TERME_LIBELLE = {'usage': 'Frs/Cli', 'code': 'Conditions de paiement IFS', 'libelle': 'Libellé IFS'}
+_CLI_TVA_SQL = (
+    'SELECT t.compte, c.name_1 AS nom, t.tva_sap, t.tva_ifs, r.libelle, c.code_tva_ifs AS tva_client, '
+    "CASE WHEN c.cle IS NOT NULL AND c.code_tva_ifs IS DISTINCT FROM t.tva_ifs THEN 'Oui' END AS ecart "
+    'FROM clean_data.finance_client_tva t '
+    'LEFT JOIN clean_data.finance_client c ON c.cle = t.compte '
+    'LEFT JOIN clean_data.finance_code_tva r ON r.code_sap = t.tva_sap')
+# Onglets : requete, libelles, colonnes de recherche, tri, titre de la feuille Excel
+CLI_VUES = {
+    'clients': (f'SELECT {{cols}} FROM {_CLI_BASE}', CLI_LIBELLE,
+                ('cle', 'kunnr', 'numero_ifs', 'name_1', 'mnemonique', 'city', 'vat_number', 'siren'),
+                'origine DESC, cle', 'Clients'),
+    'clients_sap': (f"SELECT {{cols}} FROM {_CLI_BASE} WHERE origine = 'SAP'", CLI_LIBELLE,
+                    ('cle', 'kunnr', 'numero_ifs', 'name_1', 'mnemonique', 'city', 'vat_number', 'siren'),
+                    'cle', 'CLIENTS SAP'),
+    'adresses': ('SELECT {cols} FROM clean_data.v_finance_client_adresse', CLI_ADR_LIBELLE,
+                 ('mnemo', 'numero_sap', 'numero_ifs', 'client', 'id_client', 'nom', 'adresse', 'ville', 'pays',
+                  'incoterm', 'siren', 'tva'),
+                 "numero_ifs, type_adresse NOT ILIKE '%factur%', id_client, id", 'Adresses'),
+    'mails': ('SELECT {cols} FROM (SELECT m.*, c.name_1 AS client FROM clean_data.finance_client_mail m '
+              'LEFT JOIN clean_data.finance_client c ON c.numero_ifs = m.numero_ifs) x', CLI_MAIL_LIBELLE,
+              ('mnemo', 'numero_ifs', 'client', 'id_client', 'mnemo_adresse', 'mail_1', 'mail_2'),
+              'numero_ifs, id_client, id', 'Mails'),
+    'corrections': ('SELECT {cols} FROM clean_data.finance_client_adresse_modif', dict(CLI_MODIF_COLONNES),
+                    ('numero_ifs', 'name_1', 'city'), 'numero_ifs', 'Corrections facturation'),
+    'tva': (f'SELECT {{cols}} FROM ({_CLI_TVA_SQL}) x', CLI_TVA_LIBELLE,
+            ('compte', 'nom', 'tva_sap', 'tva_ifs'), 'compte', 'Code TVA SAP'),
+    'codes_tva': ('SELECT {cols} FROM clean_data.finance_code_tva', CLI_CODE_TVA_LIBELLE,
+                  ('code_sap', 'code_ifs', 'libelle'), 'code_sap', 'Table des codes TVA'),
+    'termes': ('SELECT {cols} FROM clean_data.finance_terme_reglement', CLI_TERME_LIBELLE,
+               ('usage', 'code', 'libelle'), 'ordre', 'Codes Terme règlement'),
+}
+
+
+def _cli_requete(vue, filtres=True):
+    """(sql sans tri, parametres, libelles, tri, titre) ; filtres search / origine / statut / sans_ifs
+    de la query string."""
+    base, libelles, recherche, tri, titre = CLI_VUES[vue]
+    sql = base.format(cols=', '.join(libelles))
+    where, params = [], {}
+    search = (request.args.get('search') or '').strip() if filtres else ''
+    if search:
+        where.append('(' + ' OR '.join(f'{c} ILIKE :s' for c in recherche) + ')')
+        params['s'] = f'%{search}%'
+    if filtres and vue in ('clients', 'clients_sap'):
+        if request.args.get('origine') in ('SAP', 'AS400'):
+            where.append('origine = :origine')
+            params['origine'] = request.args['origine']
+        if request.args.get('sans_ifs') == '1':
+            where.append('numero_ifs IS NULL')
+        if request.args.get('statut'):
+            where.append('statut_sap = :statut')
+            params['statut'] = request.args['statut']
+    if where:
+        sql = f'SELECT * FROM ({sql}) q WHERE ' + ' AND '.join(where)
+    return sql, params, libelles, tri, titre
+
+
+@finance_blueprint.route('/clients', methods=['GET'])
+@jwt_required()
+def list_clients():
+    """?vue=clients (defaut) | clients_sap | adresses | mails | corrections | tva | codes_tva | termes ; filtres search,
+    origine (SAP | AS400), statut (statut SAP), sans_ifs=1."""
+    page = max(int(request.args.get('page', 1)), 1)
+    page_size = min(max(int(request.args.get('page_size', 50)), 1), 500)
+    vue = request.args.get('vue') if request.args.get('vue') in CLI_VUES else 'clients'
+    sql, params, libelles, tri, _ = _cli_requete(vue)
+    rows = db.session.execute(text(f'{sql} ORDER BY {tri} LIMIT :limit OFFSET :offset'),
+                              {**params, 'limit': page_size, 'offset': (page - 1) * page_size}).mappings().all()
+    total = db.session.execute(text(f'SELECT count(*) FROM ({sql}) n'), params).scalar()
+    stats = db.session.execute(text(
+        "SELECT count(*) AS total, count(*) FILTER (WHERE origine = 'SAP') AS sap, "
+        "count(*) FILTER (WHERE origine = 'AS400') AS as400, "
+        "count(*) FILTER (WHERE numero_ifs IS NULL) AS sans_ifs, "
+        "count(*) FILTER (WHERE statut_sap = 'Absent de SAP') AS absents_sap, "
+        "count(*) FILTER (WHERE statut_sap = 'Bloqué / supprimé') AS bloques_sap, "
+        "(SELECT max(importe_le) FROM clean_data.finance_client) AS importe_le, "
+        "(SELECT count(*) FROM (" + _CLI_TVA_SQL + ") e WHERE ecart = 'Oui') AS ecarts_tva, "
+        "(SELECT count(*) FROM clean_data.finance_client_adresse) AS adresses, "
+        f"(SELECT count(*) FROM clean_data.finance_client_mail m WHERE {_CLI_AVEC_MAIL}) AS mails, "
+        "(SELECT count(DISTINCT numero_ifs) FROM clean_data.finance_client_adresse a WHERE NOT EXISTS ("
+        " SELECT 1 FROM clean_data.finance_client_adresse f WHERE f.numero_ifs = a.numero_ifs"
+        " AND f.type_adresse ILIKE '%factur%')) AS sans_facturation, "
+        "(SELECT count(*) FROM clean_data.v_finance_client_adresse WHERE nb_mails = 0"
+        " AND type_adresse NOT ILIKE '%factur%') AS livraisons_sans_mail, "
+        "(SELECT count(*) FROM clean_data.v_finance_client_adresse WHERE ecart_tva = 'Oui') AS ecarts_tva_adresse, "
+        "(SELECT count(*) FROM clean_data.finance_client_adresse_modif) AS corrections "
+        "FROM clean_data.v_finance_client")).mappings().one()
+    return jsonify({
+        'rows': [{k: _json(v) for k, v in r.items()} for r in rows],
+        'total': total,
+        'stats': {k: _json(v) for k, v in stats.items()},
+        'colonnes': [{'key': c, 'label': libelles[c], 'kind': 'date' if c == 'ajout_en' else 'text'}
+                     for c in libelles],
+        'sync': _read_status('clients'),
+    })
+
+
+@finance_blueprint.route('/clients/fiche', methods=['GET'])
+@jwt_required()
+def fiche_client():
+    """?cle=<Num corrigé> (ou ifs:<N° IFS>, depuis les onglets Adresses / Mails) : tout le
+    detail d'un client (liste, libelles TVA / terme, adresses avec leurs mails, correction)."""
+    cle = (request.args.get('cle') or '').strip()
+    colonne = 'numero_ifs' if cle.startswith('ifs:') else 'cle'
+    client = db.session.execute(text(f'SELECT * FROM clean_data.v_finance_client WHERE {colonne} = :c LIMIT 1'),
+                                {'c': cle.removeprefix('ifs:')}).mappings().first()
+    if not client:
+        return jsonify({'error': f'Client {cle} introuvable'}), 404
+    ifs = client['numero_ifs']
+    un = lambda sql, **p: db.session.execute(text(sql), p).scalar()  # noqa: E731
+    lignes = lambda sql, **p: [{k: _json(v) for k, v in r.items()}  # noqa: E731
+                               for r in db.session.execute(text(sql), p).mappings()]
+    return jsonify({
+        'client': {k: _json(v) for k, v in client.items()},
+        'libelles': CLI_LIBELLE,
+        'tva_libelle': un('SELECT libelle FROM clean_data.finance_code_tva WHERE code_ifs = :t '
+                          'ORDER BY code_sap LIMIT 1', t=client['code_tva_ifs']),
+        'tva_sap': un('SELECT tva_sap FROM clean_data.finance_client_tva WHERE compte = :c', c=client['cle']),
+        'terme_libelle': un("SELECT libelle FROM clean_data.finance_terme_reglement WHERE code = :t "
+                            "AND usage IS DISTINCT FROM 'Mode de calcul' ORDER BY ordre LIMIT 1",
+                            t=client['terme_reglement']),
+        'adresses': lignes("SELECT * FROM clean_data.v_finance_client_adresse WHERE numero_ifs = :i "
+                           "ORDER BY type_adresse NOT ILIKE '%factur%', id_client, id", i=ifs),
+        'mails': lignes('SELECT id_client, mnemo_adresse, mail_1, mail_2 FROM clean_data.finance_client_mail '
+                        f'm WHERE numero_ifs = :i AND {_CLI_AVEC_MAIL} ORDER BY id_client, id', i=ifs),
+        'correction': (lignes('SELECT * FROM clean_data.finance_client_adresse_modif WHERE numero_ifs = :i',
+                              i=ifs) or [None])[0],
+    })
+
+
+@finance_blueprint.route('/clients/export.xlsx', methods=['GET'])
+@jwt_required()
+def export_clients_excel():
+    """Classeur au format du fichier des controleurs (reimportable) : Clients (filtres
+    de l'ecran), Code TVA SAP (+ table des codes en colonnes F-H), Codes Terme
+    règlement, CLIENTS SAP, Adresses, Mails, Corrections facturation."""
+    from openpyxl import Workbook
+
+    feuilles = {}
+    for vue in CLI_VUES:
+        sql, params, libelles, tri, titre = _cli_requete(vue, filtres=vue == 'clients')
+        feuilles[vue] = (titre, libelles, db.session.execute(text(f'{sql} ORDER BY {tri}'), params).all())
+    db.session.commit()
+
+    wb = Workbook()
+    ws = wb.active
+    for vue, cible in (('clients', ws), ('tva', None), ('termes', None), ('clients_sap', None),
+                       ('adresses', None), ('mails', None), ('corrections', None)):
+        titre, libelles, rows = feuilles[vue]
+        if vue == 'tva':  # format du fichier source : Compte, TVA SAP, TVA IFS
+            libelles = {k: libelles[k] for k in ('compte', 'tva_sap', 'tva_ifs')}
+            rows = [(r.compte, r.tva_sap, r.tva_ifs) for r in rows]
+        _feuille_tableau(cible or wb.create_sheet(), titre, list(libelles.items()), rows, set())
+    # Table des codes TVA a cote, comme dans le fichier source
+    tva = wb['Code TVA SAP']
+    tva.cell(1, 6, 'Table des codes TVA dans IFS')
+    for i, ligne in enumerate([('SAP', 'IFS', None)] + [tuple(r) for r in feuilles['codes_tva'][2]], 2):
+        for j, v in enumerate(ligne, 6):
+            tva.cell(i, j, v)
+    tva.column_dimensions['H'].width = 70
+    return _envoyer(wb, 'clients')
+
+
+@finance_blueprint.route('/clients/sync', methods=['GET'])
+@jwt_required()
+def get_cli_sync_status():
+    return jsonify(_read_status('clients') or {'status': 'never'})
+
+
+@finance_blueprint.route('/clients/sync', methods=['POST'])
+@jwt_required()
+def start_cli_sync():
+    """Re-extrait KNA1, KNB1, KNVV : la vue v_finance_client relit SAP, rien a recalculer."""
+    return _start_sync('clients', CLI_SAP_TABLES, 'clean_data.v_finance_client',
+                       lambda conn: conn.execute(text(
+                           "SELECT count(*) FROM clean_data.v_finance_client WHERE statut_sap <> 'Absent de SAP'")
+                       ).scalar())
+
+
+def _cli_norm(v):
+    """En-tete / nom de feuille compare sans accents, casse ni espaces superflus."""
+    import unicodedata
+    s = str(v or '')
+    try:  # en-tetes doublement encodes dans le fichier des controleurs (« NumÃ©ro »)
+        s = s.encode('cp1252').decode('utf-8')
+    except UnicodeError:
+        pass
+    s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
+    return ' '.join(s.lower().split())
+
+
+def _cli_valeur(col, v):
+    """Cellule -> texte ; dates (datetime Excel ou 'Fri, 18 Dec 1998 00:00:00 GMT') -> AAAA-MM-JJ."""
+    from email.utils import parsedate_to_datetime
+
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    v = _cellule(v)
+    if v and (col == 'ajout_en' or col.endswith('created_on')):
+        try:
+            return parsedate_to_datetime(v).date().isoformat()
+        except (TypeError, ValueError):
+            return v[:10] if re.match(r'^\d{4}-\d{2}-\d{2}', v) else None
+    return v
+
+
+def _cli_lire_clients(ws):
+    """Feuille clients -> {cle: {colonne: valeur}} ; cle = Num corrigé, a defaut KUNNR sans zeros."""
+    entetes_col = {_cli_norm(lib): col for col, lib in CLI_COLONNES}
+    entetes_col['langague'] = 'language'  # coquille de l'onglet 1
+    entetes_col[_cli_norm(CLI_LIBELLE['mnemonique'])] = 'mnemonique'  # en-tete de l'export
+    lignes = ws.iter_rows(values_only=True)
+    index = {}
+    for i, h in enumerate(next(lignes, ())):
+        n = _cli_norm(h)
+        col = 'email_demat' if n.startswith('adresse electronique demat') else entetes_col.get(n)
+        if col:
+            index[col] = i
+    if 'cle' not in index and 'kunnr' not in index:
+        return None
+    clients = {}
+    for r in lignes:
+        c = {col: _cli_valeur(col, r[i]) if i < len(r) else None for col, i in index.items()}
+        cle = c.get('cle') or (c.get('kunnr') or '').lstrip('0') or c.get('kunnr')
+        if cle:
+            c['cle'] = cle
+            clients.setdefault(cle, c)
+    return clients
+
+
+def _cli_lire(ws, colonnes):
+    """Feuille -> lignes {colonne: texte} selon les en-tetes (colonnes = [(colonne, en-tete)])."""
+    entetes_col = {_cli_norm(lib): col for col, lib in colonnes}
+    lignes = ws.iter_rows(values_only=True)
+    index = {entetes_col[_cli_norm(h)]: i for i, h in enumerate(next(lignes, ())) if _cli_norm(h) in entetes_col}
+    return [c for c in ({col: _cellule(r[i]) if i < len(r) else None for col, i in index.items()} for r in lignes)
+            if any(c.values())]
+
+
+def _cli_choisir(candidats):
+    """Plusieurs onglets du meme format : un onglet « Travail… » d'abord, puis le plus long."""
+    return max(candidats, key=lambda ws: (_cli_norm(ws.title).startswith('travail'), ws.max_row or 0)) \
+        if candidats else None
+
+
+@finance_blueprint.route('/clients/import', methods=['POST'])
+@jwt_required()
+def import_clients():
+    """Un fichier des controleurs (ou l'export de l'ecran), reconnu a ses en-tetes ; chaque
+    format trouve remplace sa table, les autres restent inchangees :
+    - liste des clients (premier onglet, « Num corrigé ») + « CLIENTS SAP » (clients absents
+      du premier onglet), « Code TVA SAP » (A-C par compte, F-H table des codes),
+      « Codes Terme règlement » ;
+    - adresses (« Type adresse », « N°IFS ») : onglet « Travail… » le plus long ;
+    - mails (« ADRESSE MAIL.1 ») : onglet « Travail » de preference ;
+    - corrections de facturation (« Nouveau n° de compte IFS » sans « Num corrigé »)."""
+    from openpyxl import load_workbook
+
+    fichier = request.files.get('file')
+    if not fichier:
+        return jsonify({'error': 'Aucun fichier'}), 400
+    try:
+        wb = load_workbook(fichier, read_only=True, data_only=True)
+    except Exception:
+        return jsonify({'error': 'Fichier Excel (.xlsx) illisible'}), 400
+    feuilles = {_cli_norm(ws.title): ws for ws in wb.worksheets}
+    formats = {'clients': [], 'adresses': [], 'mails': [], 'corrections': []}
+    for ws in wb.worksheets:
+        h = {_cli_norm(v) for v in next(ws.iter_rows(values_only=True, max_row=1), ())}
+        if 'num corrige' in h or 'numero client sap (kunnr)' in h:
+            formats['clients'].append(ws)
+        elif 'type adresse' in h and 'nifs' in h:
+            formats['adresses'].append(ws)
+        elif 'adresse mail.1' in h:
+            formats['mails'].append(ws)
+        elif 'nouveau n de compte ifs' in h and 'street' in h:
+            formats['corrections'].append(ws)
+
+    clients, ajoutes_sap = None, 0
+    if formats['clients'] and formats['clients'][0] is wb.worksheets[0]:
+        clients = _cli_lire_clients(wb.worksheets[0])
+        sap = feuilles.get('clients sap')
+        if sap is not None and sap is not wb.worksheets[0]:
+            for cle, c in (_cli_lire_clients(sap) or {}).items():
+                if cle not in clients:
+                    clients[cle] = c
+                    ajoutes_sap += 1
+
+    tva, codes = None, None
+    ws = feuilles.get('code tva sap')
+    if ws is not None:
+        tva, codes = {}, {}
+        for r in list(ws.iter_rows(values_only=True))[1:]:
+            r = [_cellule(v) for v in r] + [None] * 8
+            if r[0] and r[0][0].isdigit():
+                tva[r[0]] = (r[1], r[2])
+            if r[5] and r[6] and r[5] != 'SAP':
+                codes[r[5]] = (r[6], r[7])
+    termes = None
+    ws = next((w for n, w in feuilles.items() if n.startswith('codes terme')), None)
+    if ws is not None:
+        termes, calcul = [], False
+        for r in list(ws.iter_rows(values_only=True))[1:]:
+            r = [_cellule(v) for v in r] + [None] * 3
+            if _cli_norm(r[0]) == 'modes de calcul':
+                calcul = True
+            elif r[1] and r[2]:
+                termes.append(('Mode de calcul' if calcul else r[0], r[1], r[2]))
+
+    ws = _cli_choisir(formats['adresses'])
+    adresses = _cli_lire(ws, CLI_ADR_COLONNES) if ws else None
+    ws = _cli_choisir(formats['mails'])
+    mails = _cli_lire(ws, CLI_MAIL_COLONNES) if ws else None
+    ws = _cli_choisir(formats['corrections'])
+    corrections = {c['numero_ifs']: c for c in _cli_lire(ws, CLI_MODIF_COLONNES) if c.get('numero_ifs')} \
+        if ws else None
+
+    if all(x is None for x in (clients, tva, termes, adresses, mails, corrections)):
+        return jsonify({'error': "Fichier non reconnu : ni liste des clients, ni adresses, ni mails, "
+                                 "ni corrections d'adresses de facturation"}), 400
+
+    def remplacer(table, colonnes, lignes, extra=None):
+        db.session.execute(text(f'DELETE FROM clean_data.{table}'))
+        if lignes:
+            cols = [c for c, _ in colonnes] + list(extra or {})
+            db.session.execute(
+                text(f'INSERT INTO clean_data.{table} ({", ".join(cols)}) VALUES ({", ".join(":" + c for c in cols)})'),
+                [{**{c: l.get(c) for c, _ in colonnes}, **(extra or {})} for l in lignes])
+
+    resultat = {}
+    if clients is not None:
+        remplacer('finance_client', CLI_COLONNES, clients.values(),
+                  {'importe_par': str(get_jwt_identity() or 'finance-import')})
+        resultat.update(clients=len(clients), ajoutes_onglet_sap=ajoutes_sap)
+    if tva is not None:
+        remplacer('finance_client_tva', [('compte', 0), ('tva_sap', 0), ('tva_ifs', 0)],
+                  [{'compte': k, 'tva_sap': s, 'tva_ifs': i} for k, (s, i) in tva.items()])
+        remplacer('finance_code_tva', [('code_sap', 0), ('code_ifs', 0), ('libelle', 0)],
+                  [{'code_sap': k, 'code_ifs': i, 'libelle': l} for k, (i, l) in codes.items()])
+        resultat.update(tva=len(tva), codes_tva=len(codes))
+    if termes is not None:
+        remplacer('finance_terme_reglement', [('ordre', 0), ('usage', 0), ('code', 0), ('libelle', 0)],
+                  [{'ordre': i, 'usage': u, 'code': c, 'libelle': l} for i, (u, c, l) in enumerate(termes, 1)])
+        resultat['termes'] = len(termes)
+    if adresses is not None:
+        remplacer('finance_client_adresse', CLI_ADR_COLONNES, adresses)
+        resultat['adresses'] = len(adresses)
+    if mails is not None:
+        remplacer('finance_client_mail', CLI_MAIL_COLONNES, mails)
+        resultat['mails'] = len(mails)
+    if corrections is not None:
+        remplacer('finance_client_adresse_modif', CLI_MODIF_COLONNES, corrections.values())
+        resultat['corrections'] = len(corrections)
+    db.session.commit()
+    return jsonify(resultat)
 
 
 # ---------------------------------------------------------------------------
