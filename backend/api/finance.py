@@ -1725,11 +1725,103 @@ def fiche_client():
                             t=client['terme_reglement']),
         'adresses': lignes("SELECT * FROM clean_data.v_finance_client_adresse WHERE numero_ifs = :i "
                            "ORDER BY type_adresse NOT ILIKE '%factur%', id_client, id", i=ifs),
-        'mails': lignes('SELECT id_client, mnemo_adresse, mail_1, mail_2 FROM clean_data.finance_client_mail '
+        'mails': lignes('SELECT id, id_client, mnemo_adresse, mail_1, mail_2, modifie_le, modifie_par '
+                        'FROM clean_data.finance_client_mail '
                         f'm WHERE numero_ifs = :i AND {_CLI_AVEC_MAIL} ORDER BY id_client, id', i=ifs),
         'correction': (lignes('SELECT * FROM clean_data.finance_client_adresse_modif WHERE numero_ifs = :i',
                               i=ifs) or [None])[0],
     })
+
+
+# Fiche modifiable par les controleurs (migration 153) : la saisie ecran l'emporte sur le fichier et SAP.
+# N° IFS et mnemo restent non modifiables : ils relient le client a ses adresses et mails.
+CLI_EDITABLES = ('name_1', 'name_2', 'name_3', 'name_4', 'street', 'postal_code', 'city', 'region', 'country',
+                 'telephone', 'telephone_2', 'fax', 'language', 'search_term', 'tax_number_1', 'tax_number_2',
+                 'vat_number', 'siren', 'code_tva_ifs', 'terme_reglement', 'email_demat', 'nom_plateforme',
+                 'email_contact', 'payment_methods', 'incoterms_1', 'incoterms_2')
+CLI_ADR_EDITABLES = ('nom', 'adresse', 'adresse_suite', 'code_postal', 'ville', 'pays', 'incoterm', 'code_transport',
+                     'siren', 'siret', 'tva', 'code_tva_ifs')
+CLI_MAIL_EDITABLES = ('mail_1', 'mail_2')
+
+
+def _cli_texte(v):
+    s = str(v).strip() if v is not None else ''
+    return s or None
+
+
+@finance_blueprint.route('/clients/fiche', methods=['PUT'])
+@jwt_required()
+def enregistrer_fiche_client():
+    """{"cle", "client": {champ: valeur}, "adresses": [{"id"?, "id_client" (ajout), champ: valeur}],
+    "mails": [{"id"?, "id_client" (ajout), "mail_1", "mail_2"}]} : seules les valeurs modifiees.
+    Un client modifie fige toutes ses valeurs affichees (SAP compris) puis recoit la saisie ; une
+    adresse modifiee fige ses valeurs affichees (correction de facturation comprise)."""
+    body = request.get_json(silent=True) or {}
+    cle = _cli_texte(body.get('cle'))
+    client = db.session.execute(text('SELECT * FROM clean_data.v_finance_client WHERE cle = :c LIMIT 1'),
+                                {'c': cle}).mappings().first()
+    if not client:
+        return jsonify({'error': f'Client {cle} introuvable'}), 404
+    ifs, user = client['numero_ifs'], str(get_jwt_identity() or 'finance-fiche')
+    trace = {'u': user}
+    try:
+        saisie = {k: _cli_texte(v) for k, v in (body.get('client') or {}).items() if k in CLI_EDITABLES}
+        if saisie:
+            cols = [c for c, _ in CLI_COLONNES]
+            maj = ', '.join(f'{c} = EXCLUDED.{c}' for c in cols if c != 'cle')
+            db.session.execute(text(
+                f'INSERT INTO clean_data.finance_client ({", ".join(cols)}, importe_par, modifie_le, modifie_par) '
+                f'VALUES ({", ".join(":" + c for c in cols)}, :u, CURRENT_TIMESTAMP, :u) '
+                f'ON CONFLICT (cle) DO UPDATE SET {maj}, modifie_le = CURRENT_TIMESTAMP, modifie_par = :u'),
+                {**{c: client[c] for c in cols}, **saisie, **trace})
+        for a in body.get('adresses') or []:
+            saisie = {k: _cli_texte(a[k]) for k in CLI_ADR_EDITABLES if k in a}
+            if a.get('id'):
+                actuelle = db.session.execute(text(
+                    'SELECT * FROM clean_data.v_finance_client_adresse WHERE id = :id AND numero_ifs = :i'),
+                    {'id': a['id'], 'i': ifs}).mappings().first()
+                if not actuelle:
+                    raise ValueError(f"Adresse {a['id']} introuvable pour ce client")
+                db.session.execute(text(
+                    f'UPDATE clean_data.finance_client_adresse SET '
+                    f'{", ".join(f"{k} = :{k}" for k in CLI_ADR_EDITABLES)}, '
+                    'modifie_le = CURRENT_TIMESTAMP, modifie_par = :u WHERE id = :id'),
+                    {**{k: actuelle[k] for k in CLI_ADR_EDITABLES}, **saisie, **trace, 'id': a['id']})
+                continue
+            id_client = _cli_texte(a.get('id_client'))
+            if not ifs or not id_client:
+                raise ValueError("Ajout d'adresse : N° IFS du client et ID adresse obligatoires")
+            if db.session.execute(text('SELECT 1 FROM clean_data.v_finance_client_adresse '
+                                       'WHERE numero_ifs = :i AND id_client = :c'), {'i': ifs, 'c': id_client}).first():
+                raise ValueError(f"L'adresse ID {id_client} existe déjà pour ce client")
+            db.session.execute(text(
+                f'INSERT INTO clean_data.finance_client_adresse (mnemo, numero_sap, numero_ifs, id_client, '
+                f'{", ".join(CLI_ADR_EDITABLES)}, modifie_le, modifie_par) VALUES (:mnemo, :cle, :i, :c, '
+                f'{", ".join(":" + k for k in CLI_ADR_EDITABLES)}, CURRENT_TIMESTAMP, :u)'),
+                {**dict.fromkeys(CLI_ADR_EDITABLES), **saisie, **trace, 'mnemo': client['mnemonique'],
+                 'cle': client['cle'], 'i': ifs, 'c': id_client})
+        for m in body.get('mails') or []:
+            saisie = {k: _cli_texte(m.get(k)) for k in CLI_MAIL_EDITABLES}
+            if m.get('id'):
+                if not db.session.execute(text(
+                        'UPDATE clean_data.finance_client_mail SET mail_1 = :mail_1, mail_2 = :mail_2, '
+                        'modifie_le = CURRENT_TIMESTAMP, modifie_par = :u WHERE id = :id AND numero_ifs = :i'),
+                        {**saisie, **trace, 'id': m['id'], 'i': ifs}).rowcount:
+                    raise ValueError(f"Mail {m['id']} introuvable pour ce client")
+                continue
+            id_client = _cli_texte(m.get('id_client'))
+            if not ifs or not id_client:
+                raise ValueError("Ajout de mail : N° IFS du client et ID adresse obligatoires")
+            db.session.execute(text(
+                'INSERT INTO clean_data.finance_client_mail (mnemo, numero_ifs, id_client, mail_1, mail_2, '
+                'modifie_le, modifie_par) VALUES (:mnemo, :i, :c, :mail_1, :mail_2, CURRENT_TIMESTAMP, :u)'),
+                {**saisie, **trace, 'mnemo': client['mnemonique'], 'i': ifs, 'c': id_client})
+    except ValueError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 400
+    db.session.commit()
+    logger.info(f'Fiche client {cle} modifiee par {user}')
+    return jsonify({'cle': client['cle']})
 
 
 @finance_blueprint.route('/clients/export.xlsx', methods=['GET'])
@@ -1944,18 +2036,28 @@ def import_clients():
         return jsonify({'error': "Fichier non reconnu : ni liste des clients, ni adresses, ni mails, "
                                  "ni corrections d'adresses de facturation"}), 400
 
-    def remplacer(table, colonnes, lignes, extra=None):
-        db.session.execute(text(f'DELETE FROM clean_data.{table}'))
+    def remplacer(table, colonnes, lignes, extra=None, cle=None):
+        # cle : colonnes identifiant une ligne ; les lignes modifiees a l'ecran (modifie_le, migration 153)
+        # sont conservees et la ligne du fichier de meme cle est ignoree
+        db.session.execute(text(f'DELETE FROM clean_data.{table}' + (' WHERE modifie_le IS NULL' if cle else '')))
         if lignes:
             cols = [c for c, _ in colonnes] + list(extra or {})
             db.session.execute(
-                text(f'INSERT INTO clean_data.{table} ({", ".join(cols)}) VALUES ({", ".join(":" + c for c in cols)})'),
+                text(f'INSERT INTO clean_data.{table} ({", ".join(cols)}) VALUES ({", ".join(":" + c for c in cols)})'
+                     + (' ON CONFLICT DO NOTHING' if cle else '')),
                 [{**{c: l.get(c) for c, _ in colonnes}, **(extra or {})} for l in lignes])
+        if cle:
+            db.session.execute(text(
+                f'DELETE FROM clean_data.{table} x WHERE x.modifie_le IS NULL AND EXISTS (SELECT 1 FROM '
+                f'clean_data.{table} p WHERE p.modifie_le IS NOT NULL AND '
+                + ' AND '.join(f'p.{c} IS NOT DISTINCT FROM x.{c}' for c in cle) + ')'))
+            resultat[f'{table}_conserves_ecran'] = db.session.execute(text(
+                f'SELECT count(*) FROM clean_data.{table} WHERE modifie_le IS NOT NULL')).scalar()
 
     resultat = {}
     if clients is not None:
         remplacer('finance_client', CLI_COLONNES, clients.values(),
-                  {'importe_par': str(get_jwt_identity() or 'finance-import')})
+                  {'importe_par': str(get_jwt_identity() or 'finance-import')}, cle=('cle',))
         resultat.update(clients=len(clients), ajoutes_onglet_sap=ajoutes_sap)
     if tva is not None:
         remplacer('finance_client_tva', [('compte', 0), ('tva_sap', 0), ('tva_ifs', 0)],
@@ -1968,10 +2070,12 @@ def import_clients():
                   [{'ordre': i, 'usage': u, 'code': c, 'libelle': l} for i, (u, c, l) in enumerate(termes, 1)])
         resultat['termes'] = len(termes)
     if adresses is not None:
-        remplacer('finance_client_adresse', CLI_ADR_COLONNES, adresses)
+        remplacer('finance_client_adresse', CLI_ADR_COLONNES, adresses,
+                  cle=('numero_ifs', 'mnemo', 'id_client'))
         resultat['adresses'] = len(adresses)
     if mails is not None:
-        remplacer('finance_client_mail', CLI_MAIL_COLONNES, mails)
+        remplacer('finance_client_mail', CLI_MAIL_COLONNES, mails,
+                  cle=('numero_ifs', 'id_client', 'mnemo_adresse'))
         resultat['mails'] = len(mails)
     if corrections is not None:
         remplacer('finance_client_adresse_modif', CLI_MODIF_COLONNES, corrections.values())

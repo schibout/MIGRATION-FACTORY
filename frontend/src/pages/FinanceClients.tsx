@@ -37,7 +37,7 @@ import {
     Typography,
 } from '@mui/material';
 import React, { useCallback, useEffect, useState } from 'react';
-import FicheClient from '../components/finance/FicheClient';
+import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 
 // Même logique que FinanceFournisseurs. Sources : classeur des contrôleurs de gestion (migration 148),
@@ -126,7 +126,8 @@ const FinanceClients: React.FC = () => {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<string | null>(null);
-  const [fiche, setFiche] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const ouvrirFiche = (cle: string) => navigate(`/finance/clients/${encodeURIComponent(cle)}`);
 
   const load = useCallback(async () => {
     try {
@@ -470,8 +471,8 @@ const FinanceClients: React.FC = () => {
                   hover
                   onClick={() => {
                     const cle = ongletClients || vue === 'controles' ? r.cle : vue === 'tva' ? r.compte : null;
-                    if (cle) setFiche(String(cle));
-                    else if ((vue === 'adresses' || vue === 'mails' || vue === 'controles') && r.numero_ifs) setFiche(`ifs:${r.numero_ifs}`);
+                    if (cle) ouvrirFiche(String(cle));
+                    else if ((vue === 'adresses' || vue === 'mails' || vue === 'controles') && r.numero_ifs) ouvrirFiche(`ifs:${r.numero_ifs}`);
                   }}
                   sx={{ cursor: ['clients', 'clients_sap', 'adresses', 'mails', 'tva', 'controles'].includes(vue) ? 'pointer' : 'default' }}
                 >
@@ -513,7 +514,6 @@ const FinanceClients: React.FC = () => {
           labelRowsPerPage="Lignes par page"
         />
       </Paper>
-      <FicheClient cle={fiche} onClose={() => setFiche(null)} />
     </Box>
   );
 };
