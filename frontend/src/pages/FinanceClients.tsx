@@ -1,5 +1,6 @@
 import {
     Calculate as CalculIcon,
+    FactCheck as ControleIcon,
     FileDownload as ExcelIcon,
     FileUpload as ImportIcon,
     People as ClientIcon,
@@ -43,7 +44,7 @@ import api from '../services/api';
 // clean_data.v_finance_client relit KNA1 / KNB1 / KNVV pour les clients SAP.
 
 type Row = Record<string, string | number | null>;
-type Vue = 'clients' | 'clients_sap' | 'adresses' | 'mails' | 'tva' | 'codes_tva' | 'termes';
+type Vue = 'clients' | 'clients_sap' | 'adresses' | 'mails' | 'controles' | 'tva' | 'codes_tva' | 'termes';
 
 const ONGLETS: { value: Vue; label: string; recherche: string; description: string }[] = [
   { value: 'clients', label: 'Clients', recherche: 'N° client, N° IFS, nom, mnémonique, ville, TVA, SIREN…',
@@ -51,9 +52,11 @@ const ONGLETS: { value: Vue; label: string; recherche: string; description: stri
   { value: 'clients_sap', label: 'Clients SAP', recherche: 'N° client, N° IFS, nom, mnémonique, ville, TVA, SIREN…',
     description: 'Clients gérés dans SAP : nom, adresse, téléphones, n° fiscaux, blocages, société (KNB1) et organisation commerciale (KNVV) relus de SAP.' },
   { value: 'adresses', label: 'Adresses', recherche: 'N° IFS, mnémo, client, ID adresse, nom, ville, pays, incoterm…',
-    description: "Adresses de facturation et de livraison des clients (fichier des adresses avec incoterm), reliées au client par le N° IFS. Une correction des contrôleurs remplace l'adresse de facturation ID 1." },
+    description: "Adresses du fichier CLIENT_ADRESSE avec incoterm, onglet Extraction FABIEN : l'ID 1 est l'adresse de facturation et de document, les autres ID sont des adresses de livraison. Rattachées au client AS400 par le mnémo ; une correction des contrôleurs remplace l'adresse ID 1." },
   { value: 'mails', label: 'Mails', recherche: 'N° IFS, mnémo, client, ID adresse, mail…',
     description: "Mails des adresses clients (fichier adresse_dest_mail, onglet Travail), reliés à l'adresse par le N° IFS et l'ID adresse." },
+  { value: 'controles', label: 'Contrôles', recherche: 'Contrôle, N° IFS, N° client, client, détail…',
+    description: "Incohérences dans les fichiers des contrôleurs (clients, TVA, termes, adresses, mails, corrections) et contradictions avec SAP. Erreur = à corriger avant la reprise IFS, Alerte = à vérifier, Info = pour information. Cliquer sur un contrôle de la synthèse pour n'afficher que ses lignes." },
   { value: 'tva', label: 'Codes TVA SAP', recherche: 'Compte, client, code TVA…',
     description: 'Code TVA SAP de chaque compte client et son code TVA IFS ; Écart = le code TVA IFS du client diffère de cette correspondance.' },
   { value: 'codes_tva', label: 'Table des codes TVA', recherche: 'Code SAP, code IFS, libellé…',
@@ -74,12 +77,17 @@ interface SyncStatus {
 
 interface Colonne { key: string; label: string; kind: 'date' | 'text' }
 
+interface SyntheseControle { gravite: string; categorie: string; controle: string; nombre: number }
+
+const GRAVITE_COULEUR: Record<string, 'error' | 'warning' | 'info'> = { Erreur: 'error', Alerte: 'warning', Info: 'info' };
+
 interface ListResponse {
+  controles: SyntheseControle[] | null;
   rows: Row[];
   total: number;
   stats: {
     total: number; sap: number; as400: number; sans_ifs: number; absents_sap: number;
-    sap_nouveau: number; date_arrete: string | null;
+    sap_nouveau: number; date_arrete: string | null; adresses_sans_client: number;
     bloques_sap: number; ecarts_tva: number; importe_le: string | null; adresses: number; mails: number;
     sans_facturation: number; livraisons_sans_mail: number; ecarts_tva_adresse: number; corrections: number;
   };
@@ -110,6 +118,7 @@ const FinanceClients: React.FC = () => {
   const [origine, setOrigine] = useState('');
   const [statut, setStatut] = useState('');
   const [source, setSource] = useState('');
+  const [gravite, setGravite] = useState('');
   const [dateArrete, setDateArrete] = useState('');
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -124,7 +133,7 @@ const FinanceClients: React.FC = () => {
       setLoading(true);
       setError(null);
       const res = await api.get<ListResponse>('/finance/clients', {
-        params: { vue, search, origine, statut, source, page: page + 1, page_size: pageSize },
+        params: { vue, search, origine, statut, source, gravite, page: page + 1, page_size: pageSize },
       });
       setData(res.data);
       setSync(res.data.sync);
@@ -136,7 +145,7 @@ const FinanceClients: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [vue, page, pageSize, search, origine, statut, source]);
+  }, [vue, page, pageSize, search, origine, statut, source, gravite]);
 
   useEffect(() => {
     load();
@@ -253,6 +262,22 @@ const FinanceClients: React.FC = () => {
               </Button>
             </span>
           </Tooltip>
+          <Tooltip title="Relève toutes les incohérences des fichiers et les contradictions avec SAP (onglet Contrôles)">
+            <span>
+              <Button
+                variant="outlined"
+                color="warning"
+                startIcon={<ControleIcon />}
+                onClick={() => {
+                  setSearch(''); setSearchInput(''); setGravite(''); setPage(0);
+                  if (vue === 'controles') load(); else setVue('controles');
+                }}
+                disabled={loading}
+              >
+                Contrôler
+              </Button>
+            </span>
+          </Tooltip>
           <Tooltip title="Un fichier des contrôleurs (liste des clients, adresses, mails ou corrections de facturation) ou l'export de cet écran, reconnu à ses en-têtes">
             <span>
               <Button variant="outlined" startIcon={<ImportIcon />} onClick={() => setImportOpen(true)} disabled={running}>
@@ -298,6 +323,7 @@ const FinanceClients: React.FC = () => {
           <Chip label={`${stats.adresses} adresses`} variant="outlined" />
           <Chip label={`${stats.mails} mails`} variant="outlined" />
           {stats.sans_facturation > 0 && <Chip label={`${stats.sans_facturation} clients sans adresse de facturation`} color="warning" />}
+          {stats.adresses_sans_client > 0 && <Chip label={`${stats.adresses_sans_client} adresses sans client (mnémo inconnu)`} color="error" />}
           {stats.livraisons_sans_mail > 0 && <Chip label={`${stats.livraisons_sans_mail} adresses de livraison sans mail`} color="warning" />}
           {stats.ecarts_tva_adresse > 0 && <Chip label={`${stats.ecarts_tva_adresse} adresses avec un autre code TVA que le client`} color="warning" />}
           {stats.corrections > 0 && <Chip label={`${stats.corrections} adresses de facturation corrigées`} color="info" />}
@@ -345,6 +371,32 @@ const FinanceClients: React.FC = () => {
         </DialogActions>
       </Dialog>
 
+      {vue === 'controles' && data?.controles && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>
+            {data.controles.reduce((n, c) => n + c.nombre, 0)} anomalies :{' '}
+            {['Erreur', 'Alerte', 'Info'].map((g) => `${data.controles!.filter((c) => c.gravite === g)
+              .reduce((n, c) => n + c.nombre, 0)} ${g.toLowerCase()}s`).join(', ')}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            {data.controles.map((c) => (
+              <Chip
+                key={c.controle}
+                size="small"
+                color={GRAVITE_COULEUR[c.gravite]}
+                variant={search === c.controle ? 'filled' : 'outlined'}
+                label={`${c.categorie} · ${c.controle} : ${c.nombre}`}
+                onClick={() => {
+                  const choix = search === c.controle ? '' : c.controle;
+                  setSearch(choix); setSearchInput(choix); setPage(0);
+                }}
+              />
+            ))}
+            {data.controles.length === 0 && <Chip color="success" label="Aucune incohérence" />}
+          </Box>
+        </Paper>
+      )}
+
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField
           size="small"
@@ -360,6 +412,15 @@ const FinanceClients: React.FC = () => {
           sx={{ minWidth: 380 }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
         />
+        {vue === 'controles' && (
+          <FormControl size="small" sx={{ minWidth: 150 }}>
+            <InputLabel>Gravité</InputLabel>
+            <Select label="Gravité" value={gravite} onChange={(e) => { setPage(0); setGravite(e.target.value); }}>
+              <MenuItem value="">Toutes</MenuItem>
+              {Object.keys(GRAVITE_COULEUR).map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+            </Select>
+          </FormControl>
+        )}
         {ongletClients && (
           <FormControl size="small" sx={{ minWidth: 170 }}>
             <InputLabel>Source</InputLabel>
@@ -408,15 +469,17 @@ const FinanceClients: React.FC = () => {
                   key={i}
                   hover
                   onClick={() => {
-                    const cle = ongletClients ? r.cle : vue === 'tva' ? r.compte : null;
+                    const cle = ongletClients || vue === 'controles' ? r.cle : vue === 'tva' ? r.compte : null;
                     if (cle) setFiche(String(cle));
-                    else if ((vue === 'adresses' || vue === 'mails') && r.numero_ifs) setFiche(`ifs:${r.numero_ifs}`);
+                    else if ((vue === 'adresses' || vue === 'mails' || vue === 'controles') && r.numero_ifs) setFiche(`ifs:${r.numero_ifs}`);
                   }}
-                  sx={{ cursor: ongletClients || vue === 'adresses' || vue === 'mails' || vue === 'tva' ? 'pointer' : 'default' }}
+                  sx={{ cursor: ['clients', 'clients_sap', 'adresses', 'mails', 'tva', 'controles'].includes(vue) ? 'pointer' : 'default' }}
                 >
                   {colonnes.map((c) => (
                     <TableCell key={c.key} sx={{ whiteSpace: 'nowrap' }}>
-                      {c.key === 'source' && r.source
+                      {c.key === 'gravite' && r.gravite
+                        ? <Chip size="small" label={String(r.gravite)} color={GRAVITE_COULEUR[String(r.gravite)]} />
+                        : c.key === 'source' && r.source
                         ? <Chip size="small" label={String(r.source)} color={r.source === 'SAP_NOUVEAU' ? 'warning' : 'default'} />
                         : c.key === 'statut_sap' && r.statut_sap
                         ? <Chip size="small" label={String(r.statut_sap)} color={STATUT_COULEUR[String(r.statut_sap)]} />

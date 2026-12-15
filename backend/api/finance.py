@@ -1570,7 +1570,7 @@ CLI_ADR_LIBELLE = {**dict(CLI_ADR_COLONNES[:3]), 'client': 'Client', **dict(CLI_
 CLI_MAIL_LIBELLE = {**dict(CLI_MAIL_COLONNES[:2]), 'client': 'Client', **dict(CLI_MAIL_COLONNES[2:])}
 _CLI_AVEC_MAIL = 'COALESCE(m.mail_1, m.mail_2) IS NOT NULL'
 _CLI_BASE = (
-    '(SELECT c.*, (SELECT count(*) FROM clean_data.finance_client_adresse a '
+    '(SELECT c.*, (SELECT count(*) FROM clean_data.v_finance_client_adresse a '
     'WHERE a.numero_ifs = c.numero_ifs) AS nb_adresses, '
     '(SELECT count(*) FROM clean_data.finance_client_mail m '
     f'WHERE m.numero_ifs = c.numero_ifs AND {_CLI_AVEC_MAIL}) AS nb_mails '
@@ -1603,6 +1603,12 @@ CLI_VUES = {
               'numero_ifs, id_client, id', 'Mails'),
     'corrections': ('SELECT {cols} FROM clean_data.finance_client_adresse_modif', dict(CLI_MODIF_COLONNES),
                     ('numero_ifs', 'name_1', 'city'), 'numero_ifs', 'Corrections facturation'),
+    'controles': ('SELECT {cols} FROM clean_data.v_finance_client_controle',
+                  {'gravite': 'Gravité', 'categorie': 'Catégorie', 'controle': 'Contrôle', 'numero_ifs': 'N° IFS',
+                   'cle': 'N° client', 'client': 'Client', 'element': 'Élément', 'detail': 'Détail'},
+                  ('controle', 'numero_ifs', 'cle', 'client', 'element', 'detail'),
+                  "CASE gravite WHEN 'Erreur' THEN 1 WHEN 'Alerte' THEN 2 ELSE 3 END, categorie, controle, cle",
+                  'Contrôles'),
     'tva': (f'SELECT {{cols}} FROM ({_CLI_TVA_SQL}) x', CLI_TVA_LIBELLE,
             ('compte', 'nom', 'tva_sap', 'tva_ifs'), 'compte', 'Code TVA SAP'),
     'codes_tva': ('SELECT {cols} FROM clean_data.finance_code_tva', CLI_CODE_TVA_LIBELLE,
@@ -1621,6 +1627,11 @@ def _cli_requete(vue, filtres=True):
     if search:
         where.append('(' + ' OR '.join(f'{c} ILIKE :s' for c in recherche) + ')')
         params['s'] = f'%{search}%'
+    if filtres and vue == 'controles':
+        for champ in ('gravite', 'categorie'):
+            if request.args.get(champ):
+                where.append(f'{champ} = :{champ}')
+                params[champ] = request.args[champ]
     if filtres and vue in ('clients', 'clients_sap'):
         if request.args.get('source') in ('FICHIER', 'SAP_NOUVEAU'):
             where.append('source = :source')
@@ -1664,9 +1675,10 @@ def list_clients():
         "(SELECT count(*) FROM (" + _CLI_TVA_SQL + ") e WHERE ecart = 'Oui') AS ecarts_tva, "
         "(SELECT count(*) FROM clean_data.finance_client_adresse) AS adresses, "
         f"(SELECT count(*) FROM clean_data.finance_client_mail m WHERE {_CLI_AVEC_MAIL}) AS mails, "
-        "(SELECT count(DISTINCT numero_ifs) FROM clean_data.finance_client_adresse a WHERE NOT EXISTS ("
-        " SELECT 1 FROM clean_data.finance_client_adresse f WHERE f.numero_ifs = a.numero_ifs"
-        " AND f.type_adresse ILIKE '%factur%')) AS sans_facturation, "
+        "(SELECT count(DISTINCT numero_ifs) FROM clean_data.v_finance_client_adresse a WHERE NOT EXISTS ("
+        " SELECT 1 FROM clean_data.v_finance_client_adresse f WHERE f.numero_ifs = a.numero_ifs"
+        " AND f.id_client = '1')) AS sans_facturation, "
+        "(SELECT count(*) FROM clean_data.v_finance_client_adresse WHERE numero_ifs IS NULL) AS adresses_sans_client, "
         "(SELECT count(*) FROM clean_data.v_finance_client_adresse WHERE nb_mails = 0"
         " AND type_adresse NOT ILIKE '%factur%') AS livraisons_sans_mail, "
         "(SELECT count(*) FROM clean_data.v_finance_client_adresse WHERE ecart_tva = 'Oui') AS ecarts_tva_adresse, "
@@ -1679,6 +1691,11 @@ def list_clients():
         'colonnes': [{'key': c, 'label': libelles[c], 'kind': 'date' if c == 'ajout_en' else 'text'}
                      for c in libelles],
         'sync': _read_status('clients'),
+        # Synthese des controles (2 a 3 s) : seulement pour l'onglet Controles
+        'controles': [dict(r) for r in db.session.execute(text(
+            'SELECT gravite, categorie, controle, count(*) AS nombre FROM clean_data.v_finance_client_controle '
+            "GROUP BY 1, 2, 3 ORDER BY CASE gravite WHEN 'Erreur' THEN 1 WHEN 'Alerte' THEN 2 ELSE 3 END, 2, 3"
+        )).mappings()] if vue == 'controles' else None,
     })
 
 
@@ -1720,7 +1737,7 @@ def fiche_client():
 def export_clients_excel():
     """Classeur au format du fichier des controleurs (reimportable) : Clients (filtres
     de l'ecran), Code TVA SAP (+ table des codes en colonnes F-H), Codes Terme
-    règlement, CLIENTS SAP, Adresses, Mails, Corrections facturation."""
+    règlement, CLIENTS SAP, Adresses, Mails, Corrections facturation, Contrôles."""
     from openpyxl import Workbook
 
     feuilles = {}
@@ -1732,7 +1749,7 @@ def export_clients_excel():
     wb = Workbook()
     ws = wb.active
     for vue, cible in (('clients', ws), ('tva', None), ('termes', None), ('clients_sap', None),
-                       ('adresses', None), ('mails', None), ('corrections', None)):
+                       ('adresses', None), ('mails', None), ('corrections', None), ('controles', None)):
         titre, libelles, rows = feuilles[vue]
         if vue == 'tva':  # format du fichier source : Compte, TVA SAP, TVA IFS
             libelles = {k: libelles[k] for k in ('compte', 'tva_sap', 'tva_ifs')}
@@ -1856,7 +1873,8 @@ def import_clients():
     - liste des clients (premier onglet, « Num corrigé ») + « CLIENTS SAP » (clients absents
       du premier onglet), « Code TVA SAP » (A-C par compte, F-H table des codes),
       « Codes Terme règlement » ;
-    - adresses (« Type adresse », « N°IFS ») : onglet « Travail… » le plus long ;
+    - adresses (« ID CLIENT », « Incoterm ») : onglet « Extraction FABIEN » s'il existe, sinon
+      « Travail… » le plus long ; type deduit de l'ID dans la vue (1 = facturation et document) ;
     - mails (« ADRESSE MAIL.1 ») : onglet « Travail » de preference ;
     - corrections de facturation (« Nouveau n° de compte IFS » sans « Num corrigé »)."""
     from openpyxl import load_workbook
@@ -1874,7 +1892,7 @@ def import_clients():
         h = {_cli_norm(v) for v in next(ws.iter_rows(values_only=True, max_row=1), ())}
         if 'num corrige' in h or 'numero client sap (kunnr)' in h:
             formats['clients'].append(ws)
-        elif 'type adresse' in h and 'nifs' in h:
+        elif 'id client' in h and 'incoterm' in h:  # Travail 1, export de l'ecran ou Extraction FABIEN
             formats['adresses'].append(ws)
         elif 'adresse mail.1' in h:
             formats['mails'].append(ws)
@@ -1912,7 +1930,9 @@ def import_clients():
             elif r[1] and r[2]:
                 termes.append(('Mode de calcul' if calcul else r[0], r[1], r[2]))
 
-    ws = _cli_choisir(formats['adresses'])
+    # Regle de Christophe : l'onglet « Extraction FABIEN » (extraction AS400) fait foi pour les adresses
+    ws = next((w for w in formats['adresses'] if 'extraction' in _cli_norm(w.title)), None) \
+        or _cli_choisir(formats['adresses'])
     adresses = _cli_lire(ws, CLI_ADR_COLONNES) if ws else None
     ws = _cli_choisir(formats['mails'])
     mails = _cli_lire(ws, CLI_MAIL_COLONNES) if ws else None
