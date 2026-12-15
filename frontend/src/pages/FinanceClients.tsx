@@ -1,4 +1,5 @@
 import {
+    Calculate as CalculIcon,
     FileDownload as ExcelIcon,
     FileUpload as ImportIcon,
     People as ClientIcon,
@@ -78,6 +79,7 @@ interface ListResponse {
   total: number;
   stats: {
     total: number; sap: number; as400: number; sans_ifs: number; absents_sap: number;
+    sap_nouveau: number; date_arrete: string | null;
     bloques_sap: number; ecarts_tva: number; importe_le: string | null; adresses: number; mails: number;
     sans_facturation: number; livraisons_sans_mail: number; ecarts_tva_adresse: number; corrections: number;
   };
@@ -107,6 +109,8 @@ const FinanceClients: React.FC = () => {
   const [searchInput, setSearchInput] = useState('');
   const [origine, setOrigine] = useState('');
   const [statut, setStatut] = useState('');
+  const [source, setSource] = useState('');
+  const [dateArrete, setDateArrete] = useState('');
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -120,17 +124,19 @@ const FinanceClients: React.FC = () => {
       setLoading(true);
       setError(null);
       const res = await api.get<ListResponse>('/finance/clients', {
-        params: { vue, search, origine, statut, page: page + 1, page_size: pageSize },
+        params: { vue, search, origine, statut, source, page: page + 1, page_size: pageSize },
       });
       setData(res.data);
       setSync(res.data.sync);
+      // Pré-remplit la date enregistrée, sans écraser une saisie
+      setDateArrete((d) => d || res.data.stats.date_arrete || '');
     } catch (err) {
       console.error('Erreur chargement clients:', err);
       setError('Erreur lors du chargement des clients');
     } finally {
       setLoading(false);
     }
-  }, [vue, page, pageSize, search, origine, statut]);
+  }, [vue, page, pageSize, search, origine, statut, source]);
 
   useEffect(() => {
     load();
@@ -150,10 +156,11 @@ const FinanceClients: React.FC = () => {
     return () => clearInterval(timer);
   }, [sync?.status, load]);
 
-  const handleSync = async () => {
+  // 'sap' : extraction KNA1, KNB1, KNVV ; 'mf' : enregistre seulement la date d'arrêté
+  const handleSync = async (src: 'sap' | 'mf') => {
     try {
       setError(null);
-      const res = await api.post<SyncStatus>('/finance/clients/sync', {});
+      const res = await api.post<SyncStatus>('/finance/clients/sync', { source: src, date_arrete: dateArrete || null });
       setSync(res.data);
     } catch (err: any) {
       if (err?.response?.status === 409) setSync(err.response.data);
@@ -191,7 +198,7 @@ const FinanceClients: React.FC = () => {
     try {
       setExporting(true);
       setError(null);
-      const res = await api.get('/finance/clients/export.xlsx', { params: { search: vue === 'clients' ? search : '', origine, statut }, responseType: 'blob' });
+      const res = await api.get('/finance/clients/export.xlsx', { params: { search: vue === 'clients' ? search : '', origine, statut, source }, responseType: 'blob' });
       const match = /filename="?([^";]+)"?/.exec(res.headers['content-disposition'] ?? '');
       const url = window.URL.createObjectURL(res.data);
       const link = document.createElement('a');
@@ -222,9 +229,26 @@ const FinanceClients: React.FC = () => {
           Clients
         </Typography>
         <Box sx={{ ml: 'auto', display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Tooltip title="Les clients absents du fichier et créés dans SAP à partir de cette date sont ajoutés (source SAP_NOUVEAU)">
+            <TextField
+              size="small"
+              type="date"
+              label="Date d'arrêté"
+              value={dateArrete}
+              onChange={(e) => setDateArrete(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+            />
+          </Tooltip>
+          <Tooltip title="Applique la date d'arrêté saisie sur les tables SAP déjà extraites, sans appeler SAP">
+            <span>
+              <Button variant="outlined" startIcon={<CalculIcon />} onClick={() => handleSync('mf')} disabled={running || !dateArrete}>
+                Calculer
+              </Button>
+            </span>
+          </Tooltip>
           <Tooltip title="Ré-extrait de SAP KNA1, KNB1 et KNVV : nom, adresse, n° fiscaux, blocages, société et organisation commerciale des clients SAP sont relus de SAP">
             <span>
-              <Button variant="contained" startIcon={<SyncIcon />} onClick={handleSync} disabled={running}>
+              <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}
               </Button>
             </span>
@@ -249,6 +273,7 @@ const FinanceClients: React.FC = () => {
       <Alert severity="info" sx={{ mb: 2 }}>
         Le fichier des contrôleurs de gestion fait foi pour le N° IFS, le code TVA IFS, le terme de règlement, le mnémonique,
         la dématérialisation et pour les clients AS400. Pour un client SAP trouvé dans KNA1, les autres colonnes viennent de SAP.
+        SAP_NOUVEAU = client absent du fichier, créé dans SAP à partir de la date d'arrêté, non marqué pour suppression.
         Le mnémo est l'ID client AS400. Cliquer sur un client pour ouvrir sa fiche (adresses, mails, TVA, SAP).
       </Alert>
 
@@ -264,6 +289,8 @@ const FinanceClients: React.FC = () => {
           <Chip label={`${stats.total} clients`} color="primary" />
           <Chip label={`${stats.sap} SAP`} />
           <Chip label={`${stats.as400} AS400`} />
+          {stats.sap_nouveau > 0 && <Chip label={`${stats.sap_nouveau} SAP_NOUVEAU`} color="warning" />}
+          <Chip label={stats.date_arrete ? `Date d'arrêté : ${formatCell(stats.date_arrete, 'date')}` : "Date d'arrêté non renseignée"} variant="outlined" />
           {stats.sans_ifs > 0 && <Chip label={`${stats.sans_ifs} sans N° IFS`} color="warning" />}
           {stats.absents_sap > 0 && <Chip label={`${stats.absents_sap} absents de SAP`} color="error" />}
           {stats.bloques_sap > 0 && <Chip label={`${stats.bloques_sap} bloqués / supprimés dans SAP`} color="warning" />}
@@ -286,7 +313,7 @@ const FinanceClients: React.FC = () => {
       )}
       {sync?.status === 'completed' && (
         <Alert severity="success" sx={{ mb: 2 }}>
-          Dernière synchronisation le {formatDateTime(sync.finished_at)} : {sync.rows} clients SAP trouvés.
+          Dernier calcul le {formatDateTime(sync.finished_at)} : {sync.rows} clients.
         </Alert>
       )}
       {sync?.status === 'failed' && (
@@ -333,6 +360,16 @@ const FinanceClients: React.FC = () => {
           sx={{ minWidth: 380 }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
         />
+        {ongletClients && (
+          <FormControl size="small" sx={{ minWidth: 170 }}>
+            <InputLabel>Source</InputLabel>
+            <Select label="Source" value={source} onChange={(e) => { setPage(0); setSource(e.target.value); }}>
+              <MenuItem value="">Toutes</MenuItem>
+              <MenuItem value="FICHIER">FICHIER</MenuItem>
+              <MenuItem value="SAP_NOUVEAU">SAP_NOUVEAU</MenuItem>
+            </Select>
+          </FormControl>
+        )}
         {vue === 'clients' && (
           <FormControl size="small" sx={{ minWidth: 150 }}>
             <InputLabel>Origine</InputLabel>
@@ -379,7 +416,9 @@ const FinanceClients: React.FC = () => {
                 >
                   {colonnes.map((c) => (
                     <TableCell key={c.key} sx={{ whiteSpace: 'nowrap' }}>
-                      {c.key === 'statut_sap' && r.statut_sap
+                      {c.key === 'source' && r.source
+                        ? <Chip size="small" label={String(r.source)} color={r.source === 'SAP_NOUVEAU' ? 'warning' : 'default'} />
+                        : c.key === 'statut_sap' && r.statut_sap
                         ? <Chip size="small" label={String(r.statut_sap)} color={STATUT_COULEUR[String(r.statut_sap)]} />
                         : (c.key === 'ecart' || c.key === 'ecart_tva') && r[c.key]
                           ? <Chip size="small" label="Écart" color="warning" />

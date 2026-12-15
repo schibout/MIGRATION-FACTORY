@@ -1521,6 +1521,8 @@ def import_fournisseurs_valides():
 # ---------------------------------------------------------------------------
 
 CLI_SAP_TABLES = ['KNA1', 'KNB1', 'KNVV']
+# Date d'arrete : clients crees dans SAP depuis cette date et absents du fichier (SAP_NOUVEAU, migration 150)
+CLI_TABLE_DATE = 'clean_data.finance_client'
 # (colonne, en-tete du classeur) : libelles de l'ecran, en-tetes de l'export et de l'import
 CLI_COLONNES = [
     ('ajout_en', 'Ajout en'), ('type_presta', 'Type de presta'), ('kunnr', 'Numéro client SAP (KUNNR)'),
@@ -1548,7 +1550,8 @@ CLI_COLONNES = [
     ('association_number', 'association_number'),
 ]
 # Le mnemo est l'ID client AS400 (libelle d'ecran, l'import accepte aussi « Mnémonique »)
-CLI_LIBELLE = {'origine': 'Origine', 'statut_sap': 'SAP', 'nb_adresses': 'Adresses', 'nb_mails': 'Mails',
+CLI_LIBELLE = {'origine': 'Origine', 'source': 'Source', 'statut_sap': 'SAP', 'nb_adresses': 'Adresses',
+               'nb_mails': 'Mails',
                **dict(CLI_COLONNES), 'mnemonique': 'Mnémo (ID AS400)'}
 # Fichiers d'adresses, de mails et de corrections (migration 149) : (colonne, en-tete du fichier)
 CLI_ADR_COLONNES = [
@@ -1619,6 +1622,9 @@ def _cli_requete(vue, filtres=True):
         where.append('(' + ' OR '.join(f'{c} ILIKE :s' for c in recherche) + ')')
         params['s'] = f'%{search}%'
     if filtres and vue in ('clients', 'clients_sap'):
+        if request.args.get('source') in ('FICHIER', 'SAP_NOUVEAU'):
+            where.append('source = :source')
+            params['source'] = request.args['source']
         if request.args.get('origine') in ('SAP', 'AS400'):
             where.append('origine = :origine')
             params['origine'] = request.args['origine']
@@ -1648,6 +1654,8 @@ def list_clients():
     total = db.session.execute(text(f'SELECT count(*) FROM ({sql}) n'), params).scalar()
     stats = db.session.execute(text(
         "SELECT count(*) AS total, count(*) FILTER (WHERE origine = 'SAP') AS sap, "
+        "count(*) FILTER (WHERE source = 'SAP_NOUVEAU') AS sap_nouveau, "
+        f"NULLIF(TRIM(public.get_default_value('{CLI_TABLE_DATE}', 'date_arrete')), '')::date AS date_arrete, "
         "count(*) FILTER (WHERE origine = 'AS400') AS as400, "
         "count(*) FILTER (WHERE numero_ifs IS NULL) AS sans_ifs, "
         "count(*) FILTER (WHERE statut_sap = 'Absent de SAP') AS absents_sap, "
@@ -1751,11 +1759,27 @@ def get_cli_sync_status():
 @finance_blueprint.route('/clients/sync', methods=['POST'])
 @jwt_required()
 def start_cli_sync():
-    """Re-extrait KNA1, KNB1, KNVV : la vue v_finance_client relit SAP, rien a recalculer."""
+    """{"source": "sap"|"mf", "date_arrete": "YYYY-MM-DD"} : enregistre la date d'arrete
+    (clients SAP crees depuis cette date et absents du fichier = SAP_NOUVEAU) ; 'sap'
+    re-extrait KNA1, KNB1, KNVV. La vue v_finance_client relit SAP, rien a recalculer."""
+    saisie = (request.get_json(silent=True) or {}).get('date_arrete') or None
+    try:
+        date_arrete = date.fromisoformat(saisie) if saisie else None
+    except (TypeError, ValueError):
+        return jsonify({'error': f"Date d'arrêté invalide : {saisie}"}), 400
+    if date_arrete:
+        user = str(get_jwt_identity() or 'finance-sync')
+        db.session.execute(text(
+            "INSERT INTO public.etl_default_values (module, table_cible, colonne, variante, type_valeur, "
+            "valeur, description, created_by, updated_by) VALUES ('customer', :t, 'date_arrete', 'STANDARD', "
+            "'CONSTANTE', :d, 'Date d''arrete des clients (Finance > Clients)', :u, :u) "
+            "ON CONFLICT (table_cible, colonne, variante) DO UPDATE SET valeur = EXCLUDED.valeur, "
+            "type_valeur = 'CONSTANTE', is_active = TRUE, updated_at = CURRENT_TIMESTAMP, updated_by = :u"),
+            {'t': CLI_TABLE_DATE, 'd': date_arrete.isoformat(), 'u': user})
+        db.session.commit()
     return _start_sync('clients', CLI_SAP_TABLES, 'clean_data.v_finance_client',
-                       lambda conn: conn.execute(text(
-                           "SELECT count(*) FROM clean_data.v_finance_client WHERE statut_sap <> 'Absent de SAP'")
-                       ).scalar())
+                       lambda conn: conn.execute(text('SELECT count(*) FROM clean_data.v_finance_client')).scalar(),
+                       extraire=_sync_source() == 'sap')
 
 
 def _cli_norm(v):

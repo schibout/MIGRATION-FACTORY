@@ -149,6 +149,7 @@ const FicheClient: React.FC<{ cle: string | null; onClose: () => void }> = ({ cl
               <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap' }}>
                 <Chip size="small" color="primary" label={`N° IFS ${c.numero_ifs ?? 'à attribuer'}`} />
                 <Chip size="small" label={`${c.origine} ${c.cle}`} />
+                {c.source === 'SAP_NOUVEAU' && <Chip size="small" color="warning" label="SAP_NOUVEAU" />}
                 {c.mnemonique && <Chip size="small" variant="outlined" label={`Mnémo (ID AS400) ${c.mnemonique}`} />}
                 {c.type_presta && <Chip size="small" variant="outlined" label={`Presta ${c.type_presta}`} />}
                 {c.statut_sap && (
