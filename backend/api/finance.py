@@ -1613,7 +1613,6 @@ def _cli_requete(vue, filtres=True):
     """(sql sans tri, parametres, libelles, tri, titre) ; filtres search / origine / statut / sans_ifs
     de la query string."""
     base, libelles, recherche, tri, titre = CLI_VUES[vue]
-    sql = base.format(cols=', '.join(libelles))
     where, params = [], {}
     search = (request.args.get('search') or '').strip() if filtres else ''
     if search:
@@ -1628,8 +1627,10 @@ def _cli_requete(vue, filtres=True):
         if request.args.get('statut'):
             where.append('statut_sap = :statut')
             params['statut'] = request.args['statut']
+    # Filtres et tri sur toutes les colonnes (le tri peut porter sur une colonne non affichee)
+    sql = f'SELECT {", ".join(libelles)} FROM ({base.format(cols="*")}) q'
     if where:
-        sql = f'SELECT * FROM ({sql}) q WHERE ' + ' AND '.join(where)
+        sql += ' WHERE ' + ' AND '.join(where)
     return sql, params, libelles, tri, titre
 
 
@@ -1734,7 +1735,9 @@ def export_clients_excel():
     tva.cell(1, 6, 'Table des codes TVA dans IFS')
     for i, ligne in enumerate([('SAP', 'IFS', None)] + [tuple(r) for r in feuilles['codes_tva'][2]], 2):
         for j, v in enumerate(ligne, 6):
-            tva.cell(i, j, v)
+            cell = tva.cell(i, j, v)
+            if cell.data_type == 'f':  # texte commencant par '=' : pas de formule
+                cell.data_type = 's'
     tva.column_dimensions['H'].width = 70
     return _envoyer(wb, 'clients')
 

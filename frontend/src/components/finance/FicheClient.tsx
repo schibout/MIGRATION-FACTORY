@@ -39,6 +39,20 @@ const SAP_CHAMPS = ['kunnr', 'account_group', 'company_code', 'reconciliation_ac
 const COORDONNEES = ['street', 'postal_code', 'city', 'region', 'country', 'telephone', 'telephone_2', 'fax',
   'language', 'search_term', 'tax_number_1', 'tax_number_2', 'vat_number', 'siren'];
 
+// Libellés de la fiche (les en-têtes de la liste reprennent ceux du fichier, souvent techniques)
+const LIBELLES_FICHE: Record<string, string> = {
+  name_1: 'Raison sociale', street: 'Rue', postal_code: 'Code postal', city: 'Ville', region: 'Région',
+  country: 'Pays', telephone: 'Téléphone', telephone_2: 'Téléphone 2', fax: 'Fax', language: 'Langue',
+  search_term: 'Critère de recherche', tax_number_1: 'N° fiscal 1 (SIRET)', tax_number_2: 'N° fiscal 2',
+  vat_number: 'N° TVA intracommunautaire', siren: 'SIREN', kunnr: 'N° client SAP (KUNNR)',
+  account_group: 'Groupe de comptes', company_code: 'Société (BUKRS)', reconciliation_account: 'Compte collectif',
+  payment_methods: 'Modes de paiement', sales_organization: 'Organisation commerciale (VKORG)',
+  distribution_channel: 'Canal de distribution', division: 'Secteur d\'activité', pricing_procedure: 'Schéma de calcul',
+  incoterms_1: 'Incoterm', incoterms_2: 'Lieu incoterm', created_on: 'Créé le', created_by: 'Créé par',
+  order_block: 'Blocage commande', delivery_block: 'Blocage livraison', billing_block: 'Blocage facturation',
+  central_block: 'Blocage central', deletion_flag: 'Marqué pour suppression',
+};
+
 const vide = (v: Valeur | undefined) => v == null || v === '';
 
 const Section: React.FC<{ titre: string; children: React.ReactNode }> = ({ titre, children }) => (
@@ -119,7 +133,7 @@ const FicheClient: React.FC<{ cle: string | null; onClose: () => void }> = ({ cl
   }, [cle]);
 
   const c = fiche?.client;
-  const lib = (k: string) => fiche?.libelles[k] ?? k;
+  const lib = (k: string) => LIBELLES_FICHE[k] ?? fiche?.libelles[k] ?? k;
   const paires = (cles: string[]): [string, Valeur | undefined][] => cles.map((k) => [lib(k), c?.[k]]);
   const idsAdresses = new Set((fiche?.adresses ?? []).map((a) => String(a.id_client)));
   const mailsDe = (id: Valeur) => (fiche?.mails ?? []).filter((m) => String(m.id_client) === String(id));
