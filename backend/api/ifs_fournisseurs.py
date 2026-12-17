@@ -49,7 +49,42 @@ TABLES = {
 
 # Un fournisseur charge doit figurer dans ces tables (contacts et articles restent facultatifs)
 _ATTENDUES = [t for t in TABLES if t not in ('supplier_info_general', 'supplier_info_contact', 'purchase_part_supplier')]
-CONTROLES = ['perimetre_sans_ifs', 'non_charge', 'hors_perimetre'] + [f'sans_{t}' for t in _ATTENDUES]
+CONTROLES = (['perimetre_sans_ifs', 'non_charge', 'hors_perimetre', 'articles_non_exportes']
+             + [f'sans_{t}' for t in _ATTENDUES])
+
+# Fournisseurs SAP ayant une fiche info-achat (EINA/EINE) sur un article d'achat exporte, mais absents des
+# fournisseurs charges : alimenter_purchase_part_supplier() ecarte ces liens sans le signaler (INNER JOIN
+# supplier_info_general). Memes filtres que ce loader ; cles normalisees une fois.
+_ARTICLES_NON_EXPORTES = """(
+    WITH liens AS (
+        SELECT DISTINCT LTRIM(TRIM(eina.lifnr), '0') AS lifnr,
+               CASE WHEN eine.ekorg = '9000' THEN 'CS' ELSE 'SJ' END AS contract,
+               SUBSTRING(TRIM(LTRIM(a.numero_article, '0')), 1, 25) AS part_no
+        FROM raw_data.eina eina
+        JOIN raw_data.eine eine ON eine.infnr = eina.infnr AND eine.mandt = '700'
+        JOIN clean_data.v_article_perimetre_sap a ON a.numero_article = eina.matnr::text
+        WHERE eine.ekorg IN ('9200', '9000')
+          AND COALESCE(eina.loekz, '') = '' AND COALESCE(eine.loekz, '') = ''
+          AND TRIM(eina.matnr) <> '' AND TRIM(eina.lifnr) <> ''),
+    exclus AS (
+        SELECT l.* FROM liens l
+        JOIN (SELECT DISTINCT part_no, contract FROM clean_data.purchase_part) pp USING (part_no, contract)
+        -- NOT IN : sous-plans haches (les anti-jointures partaient en boucle imbriquee, 8 s par requete) ;
+        -- NULL exclus, sinon NOT IN ne renvoie rien
+        WHERE l.lifnr NOT IN (SELECT LTRIM(TRIM(supplier_legacy_sap_id), '0') FROM clean_data.supplier_info_general
+                              WHERE supplier_legacy_sap_id IS NOT NULL))
+    SELECT e.lifnr, count(*) AS nb_liens, count(DISTINCT e.part_no) AS nb_articles,
+           count(DISTINCT e.part_no) FILTER (WHERE (e.part_no, e.contract) NOT IN (
+               SELECT part_no, contract FROM clean_data.purchase_part_supplier
+               WHERE part_no IS NOT NULL AND contract IS NOT NULL)) AS nb_sans_fournisseur
+    FROM exclus e
+    GROUP BY e.lifnr
+) x
+LEFT JOIN (SELECT DISTINCT ON (LTRIM(TRIM(lifnr), '0')) LTRIM(TRIM(lifnr), '0') AS lifnr, name1
+           FROM raw_data.lfa1 ORDER BY 1) k USING (lifnr)
+LEFT JOIN (SELECT DISTINCT ON (LTRIM(TRIM(numero_compte_fournisseur), '0'))
+                  LTRIM(TRIM(numero_compte_fournisseur), '0') AS lifnr, numero_compte_ifs, source
+           FROM clean_data.ifs_fournisseurs_perimetre ORDER BY 1) p USING (lifnr)"""
 
 ONGLETS = {
     'synthese': ['synthese'],
@@ -157,6 +192,21 @@ def _source_controle(code):
             'recherche': ['f.numero_compte_ifs', 'f.numero_compte_fournisseur', 'f.nom_1'],
             'cle': 'f.numero_compte_ifs',
             'ordre': 'f.numero_compte_ifs',
+        }
+    if code == 'articles_non_exportes':
+        return {
+            'label': 'Liens articles non exportés',
+            'from': _ARTICLES_NON_EXPORTES,
+            'colonnes': [('x.lifnr', 'fournisseur_sap', 'N° SAP'),
+                         ('k.name1', 'fournisseur_nom', 'Nom fournisseur'),
+                         ('x.nb_liens', 'nb_liens', 'Liens article (site)'),
+                         ('x.nb_articles', 'nb_articles', 'Articles'),
+                         ('x.nb_sans_fournisseur', 'nb_sans_fournisseur', 'Articles sans autre fournisseur'),
+                         ('p.numero_compte_ifs', 'supplier_id', 'N° IFS du périmètre'),
+                         ('p.source', 'source', 'Source du périmètre')],
+            'recherche': ['x.lifnr', 'k.name1'],
+            'cle': 'x.lifnr',
+            'ordre': 'x.nb_liens DESC, x.lifnr',
         }
     if code == 'hors_perimetre':
         label = 'Chargé hors périmètre'
