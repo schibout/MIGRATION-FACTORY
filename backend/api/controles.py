@@ -185,7 +185,8 @@ def _branche_ifs(code):
     """Controle de Donnees IFS > Fournisseurs ramene aux colonnes communes."""
     src = _source_controle(code)
     expr = {k: e for e, k, _ in src['colonnes']}
-    autres = [f"'{lib.replace("'", "''")} : ' || COALESCE(({e})::text, '')" for e, k, lib in src['colonnes']
+    # Python 3.11 : pas de guillemets imbriques dans une f-string
+    autres = ["'" + lib.replace("'", "''") + f" : ' || COALESCE(({e})::text, '')" for e, k, lib in src['colonnes']
               if k not in ('supplier_id', 'fournisseur_sap', 'fournisseur_nom', 'pays')]
     valeur = f"concat_ws(' ; ', {', '.join(autres)})" if autres else 'NULL'
     where = f" WHERE {src['where']}" if src.get('where') else ''
