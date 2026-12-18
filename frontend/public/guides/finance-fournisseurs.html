@@ -171,7 +171,7 @@
       <tr><th>Catégorie</th><th>Colonne</th><th>Si le code SAP n'est pas transcodé</th></tr>
       <tr><td><code>COUNTRY</code></td><td>Pays (fournisseur et adresses)</td><td>le code pays SAP est gardé</td></tr>
       <tr><td><code>PAY_TERM</code></td><td>Conditions de paiement compta et achats</td><td>vide&nbsp;; le code SAP reste visible dans «&nbsp;Condition de paiement SAP&nbsp;»</td></tr>
-      <tr><td><code>PAYMENT_MODE</code></td><td>Mode de paiement (LFB1.ZWELS&nbsp;: Q&nbsp;→&nbsp;SEPA, R / QR&nbsp;→&nbsp;VI, P / PQ&nbsp;→&nbsp;P)</td><td>vide</td></tr>
+      <tr><td><code>PAYMENT_MODE</code></td><td>Mode de paiement IFS, calculé depuis le mode de paiement SAP (LFB1.ZWELS&nbsp;: Q&nbsp;→&nbsp;SEPA, R / QR&nbsp;→&nbsp;VI, P / PQ&nbsp;→&nbsp;P)</td><td>vide&nbsp;; le code SAP reste visible dans «&nbsp;Mode de paiement SAP&nbsp;»</td></tr>
       <tr><td><code>LANGUAGE</code></td><td>Langue IFS</td><td>vide&nbsp;; le code SAP reste visible dans «&nbsp;Langue&nbsp;»</td></tr>
     </table>
     <p>
@@ -195,7 +195,7 @@
       <tr><td>Date de création SAP</td><td><code>LFA1-ERDAT</code></td><td>sert au périmètre SAP_NOUVEAU</td></tr>
       <tr><td>SIRET, N° TVA</td><td><code>LFA1</code> (STCD1, STCEG)</td><td></td></tr>
       <tr><td>SIREN</td><td>déduit du SIRET</td><td>9 premiers chiffres d'un SIRET à 14 chiffres</td></tr>
-      <tr><td>Sociétés SAP, Condition de paiement SAP, Mode de paiement, Destinataire du paiement</td><td><code>LFB1</code></td><td>société STJN en priorité&nbsp;; «&nbsp;Sociétés SAP&nbsp;» les liste toutes</td></tr>
+      <tr><td>Sociétés SAP, Condition de paiement SAP, Mode de paiement SAP, Destinataire du paiement</td><td><code>LFB1</code></td><td>société STJN en priorité&nbsp;; «&nbsp;Sociétés SAP&nbsp;» les liste toutes</td></tr>
       <tr><td>Conditions de paiement compta</td><td><code>LFB1-ZTERM</code></td><td>transcodé PAY_TERM</td></tr>
       <tr><td>Organisation achats, Conditions de paiement achats, Incoterm, Lieu incoterm</td><td><code>LFM1</code></td><td>plus petite organisation d'achats&nbsp;; condition transcodée PAY_TERM</td></tr>
       <tr><td>Téléphone 1, Téléphone 2</td><td><code>LFA1</code> (TELF1, TELF2)</td><td>Téléphone 3 reste vide</td></tr>

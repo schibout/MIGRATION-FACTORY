@@ -66,6 +66,8 @@ ALTER TABLE clean_data.ifs_fournisseurs_perimetre ADD COLUMN IF NOT EXISTS date_
 -- ID des societes etrangeres : saisi par le metier (import du fichier
 -- valide), jamais lu dans SAP ; recopie de ifs_fournisseurs_validation
 ALTER TABLE clean_data.ifs_fournisseurs_perimetre ADD COLUMN IF NOT EXISTS id_societe_etrangere VARCHAR(100);
+-- Mode de paiement IFS : mode SAP (mode_paiement = lfb1.zwels) transcode PAYMENT_MODE (2026-12-18)
+ALTER TABLE clean_data.ifs_fournisseurs_perimetre ADD COLUMN IF NOT EXISTS mode_paiement_ifs VARCHAR(50);
 
 -- Saisies du metier, alimentees par l'import du fichier valide (ecran Finance >
 -- Fournisseurs, bouton Importer) et jamais par le recalcul : un fournisseur
@@ -152,7 +154,7 @@ BEGIN
       telephone_1, telephone_2, telephone_3, email, critere_recherche, langue, language_sap,
       destinataire_paiement, date_creation_sap,
       iban_paiement, swift_bic, nom_banque, numero_compte_bancaire, code_banque, pays_banque, titulaire_compte,
-      date_arrete, id_societe_etrangere
+      date_arrete, id_societe_etrangere, mode_paiement_ifs
    )
    WITH fichier AS (
        -- Du fichier on ne garde QUE le n° SAP, le n° IFS et les codes TVA (demande du
@@ -235,8 +237,7 @@ BEGIN
       public.get_transcodification('PAY_TERM', cpta.zterm),
       public.get_transcodification('PAY_TERM', achats.zterm),
       cpta.zterm,
-      -- Mode de paiement SAP (lfb1.zwels) transcode (PAYMENT_MODE, 2026-12-18)
-      public.get_transcodification('PAYMENT_MODE', cpta.zwels),
+      cpta.zwels,
       achats.inco1,
       achats.inco2,
 
@@ -259,7 +260,9 @@ BEGIN
       banque.pays_banque,
       banque.titulaire,
       v_date_arrete,
-      val.id_societe_etrangere
+      val.id_societe_etrangere,
+      -- Mode de paiement IFS : transco PAYMENT_MODE du mode SAP, NULL si non transcode
+      public.get_transcodification('PAYMENT_MODE', cpta.zwels)
    FROM perimetre p
    LEFT JOIN fichier sf ON sf.cle_lifnr = p.lifnr
    LEFT JOIN clean_data.ifs_fournisseurs_validation val ON val.numero_compte_fournisseur = p.lifnr
