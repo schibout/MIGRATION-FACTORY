@@ -46,6 +46,7 @@ from .interface_contracts import interface_contracts_blueprint
 from .finance import finance_blueprint
 from .sap_articles import sap_articles_blueprint
 from .ifs_fournisseurs import ifs_fournisseurs_blueprint
+from .controles import controles_blueprint
 from .ifs_data_articles import ifs_data_articles_blueprint
 from .ifs_data_structure import ifs_data_structure_blueprint
 from .ifs_data_projets import ifs_data_projets_blueprint
@@ -123,6 +124,8 @@ def register_blueprints(app):
     app.register_blueprint(finance_blueprint, url_prefix=f'{API_PREFIX}/finance')
     app.register_blueprint(sap_articles_blueprint, url_prefix=f'{API_PREFIX}/sap-data/articles')
     app.register_blueprint(ifs_fournisseurs_blueprint, url_prefix=f'{API_PREFIX}/ifs-data/fournisseurs')
+    # Finance > Contrôles : contradictions a faire corriger en amont du chargement IFS
+    app.register_blueprint(controles_blueprint, url_prefix=f'{API_PREFIX}/controles')
     app.register_blueprint(ifs_data_articles_blueprint, url_prefix=f'{API_PREFIX}/ifs-data/articles')
     app.register_blueprint(ifs_data_structure_blueprint, url_prefix=f'{API_PREFIX}/ifs-data/structure')
     app.register_blueprint(ifs_data_projets_blueprint, url_prefix=f'{API_PREFIX}/ifs-data/projets')

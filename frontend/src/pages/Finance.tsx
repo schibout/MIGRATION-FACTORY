@@ -8,6 +8,7 @@ import {
     Timeline as HistoriqueIcon,
     Euro as FinanceIcon,
     Inventory2 as ArticleIcon,
+    Rule as ControleIcon,
 } from '@mui/icons-material';
 import { Box, Card, CardActionArea, Grid, Typography } from '@mui/material';
 import React from 'react';
@@ -62,6 +63,12 @@ const financeItems = [
     path: '/finance/articles',
     icon: <ArticleIcon sx={{ fontSize: 48, color: '#00838f' }} />,
     description: 'Articles SAP (même table que Données SAP > Articles), marqués SAP_NOUVEAU si créés après la date d\'arrêté, import du fichier validé',
+  },
+  {
+    title: 'Contrôles',
+    path: '/finance/controles',
+    icon: <ControleIcon sx={{ fontSize: 48, color: '#c62828' }} />,
+    description: 'Contradictions à faire corriger en amont avant le chargement dans IFS : contrôle fournisseurs, rapport Excel pour les fonctionnels',
   },
 ];
 

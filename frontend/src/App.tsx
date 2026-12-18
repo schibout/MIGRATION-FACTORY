@@ -32,6 +32,8 @@ import FinanceHistoriqueCouts from './pages/FinanceHistoriqueCouts';
 import FinanceClients from './pages/FinanceClients';
 import FinanceClientFiche from './pages/FinanceClientFiche';
 import FinanceFournisseurs from './pages/FinanceFournisseurs';
+import FinanceControles from './pages/FinanceControles';
+import ControleFournisseurs from './pages/ControleFournisseurs';
 import FinanceArticles from './pages/FinanceArticles';
 import FinanceArticlesImport from './pages/FinanceArticlesImport';
 import ExportPmAction from './pages/ExportPmAction';
@@ -259,6 +261,8 @@ function App() {
           <Route path="finance/comptes" element={<FinanceComptes />} />
           <Route path="finance/historique-couts" element={<FinanceHistoriqueCouts />} />
           <Route path="finance/fournisseurs" element={<FinanceFournisseurs />} />
+          <Route path="finance/controles" element={<FinanceControles />} />
+          <Route path="finance/controles/fournisseurs" element={<ControleFournisseurs />} />
           <Route path="finance/clients" element={<FinanceClients />} />
           <Route path="finance/clients/:cle" element={<FinanceClientFiche />} />
           <Route path="finance/articles" element={<FinanceArticles />} />
