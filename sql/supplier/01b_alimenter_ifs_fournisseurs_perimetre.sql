@@ -235,7 +235,8 @@ BEGIN
       public.get_transcodification('PAY_TERM', cpta.zterm),
       public.get_transcodification('PAY_TERM', achats.zterm),
       cpta.zterm,
-      cpta.zwels,
+      -- Mode de paiement SAP (lfb1.zwels) transcode (PAYMENT_MODE, 2026-12-18)
+      public.get_transcodification('PAYMENT_MODE', cpta.zwels),
       achats.inco1,
       achats.inco2,
 
