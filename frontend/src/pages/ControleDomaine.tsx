@@ -40,9 +40,18 @@ interface Controle {
 
 interface Synthese {
   controles: Controle[];
-  total_fournisseurs: number;
-  fournisseurs_en_anomalie: number;
+  total: number;
+  en_anomalie: number;
   calcule_le: string;
+}
+
+// Domaine contrôlé : route /controles/<domaine> du backend et libellés de l'écran
+interface Props {
+  domaine: 'fournisseurs' | 'clients';
+  titre: string;
+  unite: string; // pluriel, en minuscules : « fournisseurs », « clients »
+  numero: string; // libellé du numéro métier : « N° fournisseur SAP », « N° client »
+  description: string;
 }
 
 interface Anomalie { n_sap: string | null; n_ifs: string | null; nom: string | null; pays: string | null; valeur: string | null }
@@ -53,7 +62,7 @@ const COULEUR: Record<Controle['gravite'], 'error' | 'warning' | 'info'> = {
   'À vérifier': 'info',
 };
 
-const ControleFournisseurs: React.FC = () => {
+const ControleDomaine: React.FC<Props> = ({ domaine, titre, unite, numero, description }) => {
   const [synthese, setSynthese] = useState<Synthese | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,15 +80,15 @@ const ControleFournisseurs: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await api.get<Synthese>('/controles/fournisseurs');
+      const res = await api.get<Synthese>(`/controles/${domaine}`);
       setSynthese(res.data);
     } catch (err) {
-      console.error('Erreur contrôles fournisseurs:', err);
+      console.error(`Erreur contrôles ${domaine}:`, err);
       setError('Erreur lors du calcul des contrôles');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [domaine]);
 
   useEffect(() => {
     charger();
@@ -87,13 +96,13 @@ const ControleFournisseurs: React.FC = () => {
 
   useEffect(() => {
     if (!ouvert) return;
-    api.get<{ rows: Anomalie[]; total: number }>(`/controles/fournisseurs/${ouvert.code}`, {
+    api.get<{ rows: Anomalie[]; total: number }>(`/controles/${domaine}/${ouvert.code}`, {
       params: { search, page: page + 1, page_size: pageSize },
     }).then((res) => {
       setLignes(res.data.rows);
       setTotal(res.data.total);
     }).catch(() => setError('Erreur lors du chargement du détail'));
-  }, [ouvert, search, page, pageSize]);
+  }, [domaine, ouvert, search, page, pageSize]);
 
   const ouvrir = (c: Controle) => {
     setLignes([]);
@@ -108,12 +117,12 @@ const ControleFournisseurs: React.FC = () => {
     try {
       setExporting(true);
       setError(null);
-      const res = await api.get('/controles/fournisseurs/export.xlsx', { responseType: 'blob' });
+      const res = await api.get(`/controles/${domaine}/export.xlsx`, { responseType: 'blob' });
       const match = /filename="?([^";]+)"?/.exec(res.headers['content-disposition'] ?? '');
       const url = window.URL.createObjectURL(res.data);
       const link = document.createElement('a');
       link.href = url;
-      link.download = match?.[1] ?? 'controle_fournisseurs.xlsx';
+      link.download = match?.[1] ?? `controle_${domaine}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -134,7 +143,7 @@ const ControleFournisseurs: React.FC = () => {
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, gap: 2, flexWrap: 'wrap' }}>
         <ControleIcon sx={{ fontSize: 32, color: '#6d4c41' }} />
         <Typography variant="h4" component="h1" sx={{ fontWeight: 600 }}>
-          Contrôle fournisseurs
+          {titre}
         </Typography>
         <Box sx={{ ml: 'auto', display: 'flex', gap: 1 }}>
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={charger} disabled={loading}>
@@ -146,20 +155,15 @@ const ControleFournisseurs: React.FC = () => {
         </Box>
       </Box>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Contradictions à faire corriger en amont (SAP, fichier validé) avant le chargement dans IFS, calculées en direct
-        sur le périmètre de l&apos;écran Finance &gt; Fournisseurs. Les contrôles « Tables IFS chargées » portent sur le
-        dernier « Charger les tables IFS ». Le rapport Excel contient la synthèse et une ligne par fournisseur et contrôle,
-        avec la correction attendue.
-      </Alert>
+      <Alert severity="info" sx={{ mb: 2 }}>{description}</Alert>
 
       {loading && <LinearProgress sx={{ mb: 2 }} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {synthese && (
         <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
-          <Chip label={`${synthese.total_fournisseurs.toLocaleString('fr-FR')} fournisseurs dans le périmètre`} color="primary" />
-          <Chip label={`${synthese.fournisseurs_en_anomalie.toLocaleString('fr-FR')} fournisseurs en anomalie`} />
+          <Chip label={`${synthese.total.toLocaleString('fr-FR')} ${unite} dans le périmètre`} color="primary" />
+          <Chip label={`${synthese.en_anomalie.toLocaleString('fr-FR')} ${unite} en anomalie`} />
           <Chip label={`${parGravite('Bloquant')} contrôles bloquants en échec`} color="error" />
           <Chip label={`${parGravite('À corriger')} à corriger`} color="warning" />
           <Chip label={`${parGravite('À vérifier')} à vérifier`} color="info" />
@@ -174,7 +178,7 @@ const ControleFournisseurs: React.FC = () => {
               <TableCell>Gravité</TableCell>
               <TableCell>Groupe</TableCell>
               <TableCell>Contrôle</TableCell>
-              <TableCell align="right">Fournisseurs</TableCell>
+              <TableCell align="right" sx={{ textTransform: 'capitalize' }}>{unite}</TableCell>
               <TableCell>Correction attendue</TableCell>
             </TableRow>
           </TableHead>
@@ -198,12 +202,12 @@ const ControleFournisseurs: React.FC = () => {
       </TableContainer>
 
       <Dialog open={!!ouvert} onClose={() => setOuvert(null)} maxWidth="lg" fullWidth>
-        <DialogTitle>{ouvert?.controle} — {total.toLocaleString('fr-FR')} fournisseurs</DialogTitle>
+        <DialogTitle>{ouvert?.controle} — {total.toLocaleString('fr-FR')} {unite}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{ouvert?.correction}</Typography>
           <TextField
             size="small"
-            placeholder="Rechercher (N° SAP, N° IFS, nom, valeur)"
+            placeholder={`Rechercher (${numero}, N° IFS, nom, valeur)`}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { setSearch(searchInput); setPage(0); } }}
@@ -214,7 +218,7 @@ const ControleFournisseurs: React.FC = () => {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell>N° fournisseur SAP</TableCell>
+                  <TableCell>{numero}</TableCell>
                   <TableCell>N° IFS</TableCell>
                   <TableCell>Nom</TableCell>
                   <TableCell>Pays</TableCell>
@@ -253,4 +257,4 @@ const ControleFournisseurs: React.FC = () => {
   );
 };
 
-export default ControleFournisseurs;
+export default ControleDomaine;

@@ -1,17 +1,20 @@
-"""Ecran Finance > Contrôles > Contrôle fournisseurs (/finance/controles/fournisseurs).
+"""Ecran Finance > Contrôles (/finance/controles/<domaine>) : contrôle fournisseurs, contrôle clients.
 
-Contradictions de la donnee fournisseur a faire corriger en amont (SAP, fichier valide)
-avant chargement dans IFS. Calcule en direct sur le perimetre de l'ecran Finance >
-Fournisseurs (clean_data.ifs_fournisseurs_perimetre), les tables SAP (LFA1), le fichier
-de selection et, apres « Charger les tables IFS », les tables clean_data chargees.
+Contradictions de la donnee a faire corriger en amont (SAP, fichiers valides) avant
+chargement dans IFS, calculees en direct.
+  - fournisseurs : perimetre de l'ecran Finance > Fournisseurs (clean_data.ifs_fournisseurs_perimetre),
+    LFA1, fichier de selection et, apres « Charger les tables IFS », les tables clean_data chargees ;
+  - clients : clients de l'ecran Finance > Clients (clean_data.v_finance_client), controles de
+    l'onglet Contrôles (clean_data.v_finance_client_controle) et controles de validite.
 
-  GET /api/v1/controles/fournisseurs               synthese : un compteur par controle
-  GET /api/v1/controles/fournisseurs/<code>        detail : search, page, page_size
-  GET /api/v1/controles/fournisseurs/export.xlsx   Synthese + Anomalies (une ligne par
-                                                   fournisseur et controle) pour les fonctionnels
+  GET /api/v1/controles/<domaine>               synthese : un compteur par controle
+  GET /api/v1/controles/<domaine>/<code>        detail : search, page, page_size
+  GET /api/v1/controles/<domaine>/export.xlsx   Synthese + Anomalies (une ligne par
+                                                element et controle) pour les fonctionnels
 
-Lecture seule. Les noms de controles viennent de CONTROLES, jamais de la requete.
+Lecture seule. Les noms de controles viennent des listes du module, jamais de la requete.
 """
+import hashlib
 from datetime import datetime
 
 from flask import Blueprint, jsonify, request
@@ -41,9 +44,10 @@ _IBAN_FAUX = ("CASE WHEN b.iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$' THEN (SELE
               "substr(b.iban, 5) || substr(b.iban, 1, 4), '') WITH ORDINALITY t(c, k)) ELSE TRUE END")
 
 # Cle de TVA francaise : FR + cle + SIREN, cle = (12 + 3 * (SIREN mod 97)) mod 97
-_TVA_FR_FAUSSE = ("CASE WHEN b.tva ~ '^FR[0-9]{11}$' AND b.numero_siren ~ '^[0-9]{9}$' THEN "
-                  "substr(b.tva, 5, 9) <> b.numero_siren OR substr(b.tva, 3, 2)::int <> "
-                  "(12 + 3 * (b.numero_siren::bigint % 97)) % 97 ELSE b.tva !~ '^FR[0-9A-Z]{2}[0-9]{9}$' END")
+def _tva_fr_fausse(siren):
+    return (f"CASE WHEN b.tva ~ '^FR[0-9]{{11}}$' AND {siren} ~ '^[0-9]{{9}}$' THEN "
+            f"substr(b.tva, 5, 9) <> {siren} OR substr(b.tva, 3, 2)::int <> "
+            f"(12 + 3 * ({siren}::bigint % 97)) % 97 ELSE b.tva !~ '^FR[0-9A-Z]{{2}}[0-9]{{9}}$' END")
 
 # (code, gravite, groupe, controle, correction attendue, condition sur b, valeur en cause)
 CONTROLES = [
@@ -101,7 +105,7 @@ CONTROLES = [
      'b.siret'),
     ('tva_fr_incoherente', 'À corriger', 'Fiscalité', 'N° de TVA français incohérent avec le SIREN',
      'Corriger le N° de TVA intracommunautaire ou le SIRET dans SAP',
-     f"b.cle_pays = 'FR' AND b.tva IS NOT NULL AND ({_TVA_FR_FAUSSE})",
+     f"b.cle_pays = 'FR' AND b.tva IS NOT NULL AND ({_tva_fr_fausse('b.numero_siren')})",
      "b.tva || ' / SIREN ' || COALESCE(b.numero_siren, '-')"),
     ('tva_ue_absente', 'À corriger', 'Fiscalité', 'Fournisseur de l\'UE sans N° de TVA',
      'Renseigner le N° de TVA intracommunautaire (LFA1-STCEG) dans SAP', f'b.cle_pays IN {UE} AND b.tva IS NULL',
@@ -170,7 +174,7 @@ _CORRECTION_IFS = {
 }
 
 
-def _definitions():
+def _definitions_fournisseurs():
     defs = [{'code': c, 'gravite': g, 'groupe': gr, 'controle': lib, 'correction': corr}
             for c, g, gr, lib, corr, _, _ in CONTROLES]
     for code in _IFS:
@@ -195,7 +199,7 @@ def _branche_ifs(code):
             f"({expr.get('pays', 'NULL')})::text AS pays, {valeur} AS valeur FROM {src['from']}{where}")
 
 
-def _anomalies_sql():
+def _anomalies_fournisseurs():
     branches = [f"SELECT '{c}' AS code, b.numero_compte_fournisseur AS n_sap, b.numero_compte_ifs AS n_ifs, "
                 f"b.nom_1 AS nom, b.cle_pays AS pays, ({val})::text AS valeur FROM base b WHERE {cond}"
                 for c, _, _, _, _, cond, val in CONTROLES]
@@ -203,27 +207,147 @@ def _anomalies_sql():
     return f"{_BASE}, anomalies AS ({' UNION ALL '.join(branches)})"
 
 
-@controles_blueprint.route('/fournisseurs', methods=['GET'])
+# ---------------------------------------------------------------------------
+# Clients : base = clients de l'ecran Finance > Clients (fichier des controleurs + SAP)
+# ---------------------------------------------------------------------------
+_CLI_BASE = """
+WITH base AS MATERIALIZED (
+    SELECT c.*, NULLIF(UPPER(REPLACE(c.vat_number, ' ', '')), '') AS tva,
+           NULLIF(REGEXP_REPLACE(COALESCE(c.tax_number_1, ''), '[^0-9]', '', 'g'), '') AS sap_siren_siret,
+           count(*) OVER (PARTITION BY NULLIF(UPPER(REPLACE(c.vat_number, ' ', '')), '')) AS nb_tva,
+           count(*) OVER (PARTITION BY c.siren) AS nb_siren
+      FROM clean_data.v_finance_client c
+)"""
+
+_CLI_BLOCAGES = (('deletion_flag', 'supprimé'), ('accounting_delete_flag', 'supprimé en comptabilité'),
+                 ('sales_delete_flag', 'supprimé en vente'), ('central_block', 'blocage central'),
+                 ('order_block', 'bloqué en commande'), ('billing_block', 'bloqué en facturation'),
+                 ('delivery_block', 'bloqué en livraison'))
+
+# Memes colonnes que CONTROLES ; les controles de l'onglet Contrôles (vue) s'y ajoutent
+CONTROLES_CLIENTS = [
+    ('bloque_supprime_sap', 'Bloquant', 'Client', 'Supprimé ou bloqué dans SAP',
+     'Confirmer la reprise du client ou le retirer du fichier',
+     ' OR '.join(f"COALESCE(TRIM(b.{c}), '') <> ''" for c, _ in _CLI_BLOCAGES),
+     "concat_ws(', ', " + ', '.join(f"CASE WHEN COALESCE(TRIM(b.{c}), '') <> '' THEN '{lib}' END"
+                                    for c, lib in _CLI_BLOCAGES) + ')'),
+    ('fr_sans_siren', 'À corriger', 'Fiscalité', 'Client français sans SIREN',
+     'Renseigner le SIREN dans le fichier des contrôleurs ou dans SAP (KNA1-STCD1)',
+     "b.country = 'FR' AND b.siren IS NULL", 'b.tva'),
+    ('siren_invalide', 'À corriger', 'Fiscalité', 'SIREN invalide (9 chiffres, clé de Luhn)',
+     'Corriger le SIREN dans le fichier ou la fiche client',
+     f"b.siren IS NOT NULL AND b.siren <> '356000000' AND {_luhn_faux('b.siren', 9)}", 'b.siren'),
+    ('siren_fichier_sap', 'À vérifier', 'Fichier / SAP', 'SIREN du fichier différent de SAP (KNA1-STCD1)',
+     'Aligner le SIREN du fichier et de SAP',
+     "b.siren ~ '^[0-9]{9}$' AND b.sap_siren_siret ~ '^[0-9]{9}([0-9]{5})?$' AND left(b.sap_siren_siret, 9) <> b.siren",
+     "'fichier ' || b.siren || ' / SAP ' || b.tax_number_1"),
+    ('tva_fr_incoherente', 'À corriger', 'Fiscalité', 'N° de TVA français incohérent avec le SIREN',
+     'Corriger le N° de TVA intracommunautaire ou le SIREN',
+     f"b.country = 'FR' AND b.tva IS NOT NULL AND ({_tva_fr_fausse('b.siren')})",
+     "b.tva || ' / SIREN ' || COALESCE(b.siren, '-')"),
+    ('tva_ue_absente', 'À corriger', 'Fiscalité', 'Client de l\'UE sans N° de TVA',
+     'Renseigner le N° de TVA intracommunautaire', f'b.country IN {UE} AND b.tva IS NULL', 'b.country'),
+    ('tva_prefixe_pays', 'À corriger', 'Fiscalité', 'Préfixe du N° de TVA différent du pays',
+     'Corriger le N° de TVA ou le pays',
+     f"b.country IN {UE} AND b.tva IS NOT NULL AND left(b.tva, 2) <> CASE b.country WHEN 'GR' THEN 'EL' ELSE b.country END",
+     "b.tva || ' / pays ' || b.country"),
+    ('adresse_incomplete', 'À corriger', 'Adresse', 'Adresse incomplète (rue, code postal ou ville)',
+     'Compléter l\'adresse du client',
+     "COALESCE(TRIM(b.street), '') = '' OR COALESCE(TRIM(b.postal_code), '') = '' OR COALESCE(TRIM(b.city), '') = ''",
+     "concat_ws(' / ', b.street, b.postal_code, b.city)"),
+    ('cp_fr_invalide', 'À corriger', 'Adresse', 'Code postal français invalide (5 chiffres)',
+     'Corriger le code postal', "b.country = 'FR' AND COALESCE(b.postal_code, '') !~ '^[0-9]{5}$'", 'b.postal_code'),
+    ('sans_contact', 'À vérifier', 'Adresse', 'Sans e-mail ni téléphone',
+     'Renseigner un e-mail (contact ou dématérialisation) ou un téléphone',
+     'b.email_contact IS NULL AND b.email_demat IS NULL AND b.telephone IS NULL AND b.telephone_2 IS NULL', 'b.city'),
+    ('doublon_tva', 'À vérifier', 'Doublons', 'Même N° de TVA pour plusieurs clients',
+     'Vérifier s\'il s\'agit du même client ou corriger le N° de TVA', 'b.tva IS NOT NULL AND b.nb_tva > 1', 'b.tva'),
+    ('doublon_siren', 'À vérifier', 'Doublons', 'Même SIREN pour plusieurs clients',
+     'Vérifier s\'il s\'agit du même client ou corriger le SIREN', 'b.siren IS NOT NULL AND b.nb_siren > 1', 'b.siren'),
+]
+
+# Onglet Contrôles de Finance > Clients : gravite et correction ramenees a celles de l'ecran
+_VUE_GRAVITE = {'Erreur': 'Bloquant', 'Alerte': 'À corriger', 'Info': 'À vérifier'}
+_VUE_CORRECTION = {
+    'Client': 'Corriger le fichier des contrôleurs ou la fiche client (Finance > Clients)',
+    'Adresse': 'Corriger le fichier des adresses ou la fiche client (Finance > Clients)',
+    'Mail': 'Corriger le fichier des mails ou la fiche client (Finance > Clients)',
+    'SAP': 'Aligner le fichier des contrôleurs et SAP (KNA1)',
+    'TVA': 'Corriger le code TVA du client ou l\'onglet Code TVA SAP',
+    'Règlement': 'Corriger le terme de règlement ou compléter la table des termes',
+}
+
+
+def _vue_clients():
+    """Controles de la vue presents aujourd'hui (une vue a zero ligne ne dit pas ses controles)."""
+    return [{'code': 'vue_' + hashlib.md5(r.controle.encode()).hexdigest()[:10],
+             'gravite': _VUE_GRAVITE.get(r.gravite, 'À vérifier'), 'groupe': r.categorie, 'controle': r.controle,
+             'correction': _VUE_CORRECTION.get(r.categorie, 'Corriger dans Finance > Clients')}
+            for r in db.session.execute(text(
+                "SELECT DISTINCT ON (controle) gravite, categorie, controle FROM clean_data.v_finance_client_controle "
+                "ORDER BY controle"))]
+
+
+def _definitions_clients():
+    defs = [{'code': c, 'gravite': g, 'groupe': gr, 'controle': lib, 'correction': corr}
+            for c, g, gr, lib, corr, _, _ in CONTROLES_CLIENTS] + _vue_clients()
+    rang = {'Bloquant': 0, 'À corriger': 1, 'À vérifier': 2}
+    return sorted(defs, key=lambda d: (rang[d['gravite']], d['groupe']))
+
+
+def _anomalies_clients():
+    branches = [f"SELECT '{c}' AS code, b.cle AS n_sap, b.numero_ifs AS n_ifs, b.name_1 AS nom, "
+                f"b.country AS pays, ({val})::text AS valeur FROM base b WHERE {cond}"
+                for c, _, _, _, _, cond, val in CONTROLES_CLIENTS]
+    for d in _vue_clients():
+        controle = d['controle'].replace("'", "''")
+        branches.append(
+            f"SELECT '{d['code']}', v.cle, v.numero_ifs, v.client, c.country, "
+            "concat_ws(' ; ', v.element, v.detail) FROM clean_data.v_finance_client_controle v "
+            f"LEFT JOIN base c ON c.cle = v.cle WHERE v.controle = '{controle}'")
+    return f"{_CLI_BASE}, anomalies AS ({' UNION ALL '.join(branches)})"
+
+
+# domaine -> definitions, requete des anomalies, nombre d'elements, libelles du rapport
+DOMAINES = {
+    'fournisseurs': {'definitions': _definitions_fournisseurs, 'anomalies': _anomalies_fournisseurs,
+                     'total': 'SELECT count(*) FROM clean_data.ifs_fournisseurs_perimetre',
+                     'numero': 'N° fournisseur SAP', 'unite': 'Fournisseurs', 'fichier': 'controle_fournisseurs'},
+    'clients': {'definitions': _definitions_clients, 'anomalies': _anomalies_clients,
+                'total': 'SELECT count(*) FROM clean_data.v_finance_client',
+                'numero': 'N° client', 'unite': 'Clients', 'fichier': 'controle_clients'},
+}
+
+
+def _domaine(nom):
+    return DOMAINES.get(nom)
+
+
+@controles_blueprint.route('/<domaine>', methods=['GET'])
 @jwt_required()
-def synthese_fournisseurs():
-    nombres = {r[0]: r[1] for r in db.session.execute(text(
-        f'{_anomalies_sql()} SELECT code, count(*) FROM anomalies GROUP BY code'))}
-    total = db.session.execute(text('SELECT count(*) FROM clean_data.ifs_fournisseurs_perimetre')).scalar()
-    controles = [{**d, 'nombre': nombres.get(d['code'], 0)} for d in _definitions()]
+def synthese(domaine):
+    dom = _domaine(domaine)
+    if not dom:
+        return jsonify({'error': f'Domaine inconnu : {domaine}'}), 404
+    sql = dom['anomalies']()
+    stats = db.session.execute(text(
+        f'{sql} SELECT code, count(*) AS n, (SELECT count(DISTINCT n_sap) FROM anomalies) AS distincts '
+        'FROM anomalies GROUP BY code')).all()
+    nombres = {r.code: r.n for r in stats}
     return jsonify({
-        'controles': controles,
-        'total_fournisseurs': total,
-        'fournisseurs_en_anomalie': db.session.execute(text(
-            f"{_anomalies_sql()} SELECT count(DISTINCT n_sap) FROM anomalies")).scalar(),
+        'controles': [{**d, 'nombre': nombres.get(d['code'], 0)} for d in dom['definitions']()],
+        'total': db.session.execute(text(dom['total'])).scalar(),
+        'en_anomalie': stats[0].distincts if stats else 0,
         'calcule_le': datetime.now().isoformat(timespec='seconds'),
     })
 
 
-@controles_blueprint.route('/fournisseurs/<code>', methods=['GET'])
+@controles_blueprint.route('/<domaine>/<code>', methods=['GET'])
 @jwt_required()
-def detail_fournisseurs(code):
-    if code not in {d['code'] for d in _definitions()}:
-        return jsonify({'error': f'Contrôle inconnu : {code}'}), 404
+def detail(domaine, code):
+    dom = _domaine(domaine)
+    if not dom or code not in {d['code'] for d in dom['definitions']()}:
+        return jsonify({'error': f'Contrôle inconnu : {domaine}/{code}'}), 404
     page = max(int(request.args.get('page', 1)), 1)
     page_size = min(max(int(request.args.get('page_size', 50)), 1), 500)
     params = {'code': code}
@@ -232,24 +356,27 @@ def detail_fournisseurs(code):
     if search:
         filtre = ' AND (n_sap ILIKE :s OR n_ifs ILIKE :s OR nom ILIKE :s OR valeur ILIKE :s)'
         params['s'] = f'%{search}%'
-    sql = f'{_anomalies_sql()} SELECT n_sap, n_ifs, nom, pays, valeur FROM anomalies WHERE code = :code{filtre}'
+    sql = f"{dom['anomalies']()} SELECT n_sap, n_ifs, nom, pays, valeur FROM anomalies WHERE code = :code{filtre}"
     rows = db.session.execute(text(f'{sql} ORDER BY n_sap LIMIT :limit OFFSET :offset'),
                               {**params, 'limit': page_size, 'offset': (page - 1) * page_size}).mappings().all()
     total = db.session.execute(text(f'SELECT count(*) FROM ({sql}) x'), params).scalar()
     return jsonify({'rows': [dict(r) for r in rows], 'total': total, 'page': page, 'page_size': page_size})
 
 
-@controles_blueprint.route('/fournisseurs/export.xlsx', methods=['GET'])
+@controles_blueprint.route('/<domaine>/export.xlsx', methods=['GET'])
 @jwt_required()
-def export_fournisseurs():
+def export(domaine):
     """Rapport pour les fonctionnels : Synthese (un controle par ligne) puis Anomalies
-    (une ligne par fournisseur et controle, filtrable dans Excel)."""
+    (une ligne par element et controle, filtrable dans Excel)."""
     from openpyxl import Workbook
 
-    defs = {d['code']: d for d in _definitions()}
+    dom = _domaine(domaine)
+    if not dom:
+        return jsonify({'error': f'Domaine inconnu : {domaine}'}), 404
+    defs = {d['code']: d for d in dom['definitions']()}
     ordre = {c: i for i, c in enumerate(defs)}
     anomalies = db.session.execute(text(
-        f'{_anomalies_sql()} SELECT code, n_sap, n_ifs, nom, pays, valeur FROM anomalies')).all()
+        f"{dom['anomalies']()} SELECT code, n_sap, n_ifs, nom, pays, valeur FROM anomalies")).all()
     db.session.commit()  # liberer la transaction de lecture avant la generation
     nombres = {}
     for a in anomalies:
@@ -258,14 +385,14 @@ def export_fournisseurs():
     wb = Workbook()
     _feuille_tableau(wb.active, 'Synthèse',
                      [('gravite', 'Gravité'), ('groupe', 'Groupe'), ('controle', 'Contrôle'),
-                      ('nombre', 'Fournisseurs'), ('libelle_correction', 'Correction attendue')],
+                      ('nombre', dom['unite']), ('libelle_correction', 'Correction attendue')],
                      [(d['gravite'], d['groupe'], d['controle'], nombres.get(c, 0), d['correction'])
                       for c, d in defs.items()], set())
-    lignes = sorted(anomalies, key=lambda a: (ordre[a.code], a.n_sap or ''))
+    lignes = sorted((a for a in anomalies if a.code in defs), key=lambda a: (ordre[a.code], a.n_sap or ''))
     _feuille_tableau(wb.create_sheet(), 'Anomalies',
                      [('gravite', 'Gravité'), ('groupe', 'Groupe'), ('controle', 'Contrôle'),
-                      ('n_sap', 'N° fournisseur SAP'), ('n_ifs', 'N° IFS'), ('nom_fournisseur', 'Nom'),
+                      ('n_sap', dom['numero']), ('n_ifs', 'N° IFS'), ('nom_element', 'Nom'),
                       ('pays', 'Pays'), ('valeur', 'Valeur en cause'), ('libelle_correction', 'Correction attendue')],
                      [(defs[a.code]['gravite'], defs[a.code]['groupe'], defs[a.code]['controle'], a.n_sap, a.n_ifs,
                        a.nom, a.pays, a.valeur, defs[a.code]['correction']) for a in lignes], set())
-    return _envoyer(wb, 'controle_fournisseurs')
+    return _envoyer(wb, dom['fichier'])

@@ -68,7 +68,7 @@ const financeItems = [
     title: 'Contrôles',
     path: '/finance/controles',
     icon: <ControleIcon sx={{ fontSize: 48, color: '#c62828' }} />,
-    description: 'Contradictions à faire corriger en amont avant le chargement dans IFS : contrôle fournisseurs, rapport Excel pour les fonctionnels',
+    description: 'Contradictions à faire corriger en amont avant le chargement dans IFS : contrôle fournisseurs et clients, rapport Excel pour les fonctionnels',
   },
 ];
 

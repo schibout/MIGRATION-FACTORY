@@ -1,9 +1,9 @@
-import { Rule as ControleIcon, Store as FournisseurIcon } from '@mui/icons-material';
+import { People as ClientIcon, Rule as ControleIcon, Store as FournisseurIcon } from '@mui/icons-material';
 import { Box, Card, CardActionArea, Grid, Typography } from '@mui/material';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 
-// Finance > Contrôles : une carte par domaine contrôlé (clients, articles à venir)
+// Finance > Contrôles : une carte par domaine contrôlé (articles à venir)
 const controles = [
   {
     title: 'Contrôle fournisseurs',
@@ -11,6 +11,13 @@ const controles = [
     icon: <FournisseurIcon sx={{ fontSize: 48, color: '#6d4c41' }} />,
     description: 'Contradictions du périmètre fournisseurs (SAP, fichier validé, tables IFS chargées) à faire corriger '
       + 'avant le chargement dans IFS, rapport Excel pour les fonctionnels',
+  },
+  {
+    title: 'Contrôle clients',
+    path: '/finance/controles/clients',
+    icon: <ClientIcon sx={{ fontSize: 48, color: '#1565c0' }} />,
+    description: 'Contradictions des clients (fichiers des contrôleurs, SAP : N° IFS, TVA, SIREN, adresses, règlement) à '
+      + 'faire corriger avant le chargement dans IFS, rapport Excel pour les fonctionnels',
   },
 ];
 

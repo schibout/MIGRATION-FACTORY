@@ -33,7 +33,7 @@ import FinanceClients from './pages/FinanceClients';
 import FinanceClientFiche from './pages/FinanceClientFiche';
 import FinanceFournisseurs from './pages/FinanceFournisseurs';
 import FinanceControles from './pages/FinanceControles';
-import ControleFournisseurs from './pages/ControleFournisseurs';
+import ControleDomaine from './pages/ControleDomaine';
 import FinanceArticles from './pages/FinanceArticles';
 import FinanceArticlesImport from './pages/FinanceArticlesImport';
 import ExportPmAction from './pages/ExportPmAction';
@@ -262,7 +262,38 @@ function App() {
           <Route path="finance/historique-couts" element={<FinanceHistoriqueCouts />} />
           <Route path="finance/fournisseurs" element={<FinanceFournisseurs />} />
           <Route path="finance/controles" element={<FinanceControles />} />
-          <Route path="finance/controles/fournisseurs" element={<ControleFournisseurs />} />
+          <Route
+            path="finance/controles/fournisseurs"
+            element={(
+              <ControleDomaine
+                key="fournisseurs"
+                domaine="fournisseurs"
+                titre="Contrôle fournisseurs"
+                unite="fournisseurs"
+                numero="N° fournisseur SAP"
+                description={"Contradictions à faire corriger en amont (SAP, fichier validé) avant le chargement dans IFS, "
+                  + "calculées en direct sur le périmètre de l'écran Finance > Fournisseurs. Les contrôles « Tables IFS "
+                  + "chargées » portent sur le dernier « Charger les tables IFS ». Le rapport Excel contient la synthèse "
+                  + "et une ligne par fournisseur et contrôle, avec la correction attendue."}
+              />
+            )}
+          />
+          <Route
+            path="finance/controles/clients"
+            element={(
+              <ControleDomaine
+                key="clients"
+                domaine="clients"
+                titre="Contrôle clients"
+                unite="clients"
+                numero="N° client"
+                description={"Contradictions à faire corriger en amont (fichiers des contrôleurs, SAP) avant le chargement "
+                  + "dans IFS, calculées en direct sur les clients de l'écran Finance > Clients : contrôles de son onglet "
+                  + "Contrôles et contrôles de validité (SIREN, TVA, adresse, doublons). Le rapport Excel contient la "
+                  + "synthèse et une ligne par client et contrôle, avec la correction attendue."}
+              />
+            )}
+          />
           <Route path="finance/clients" element={<FinanceClients />} />
           <Route path="finance/clients/:cle" element={<FinanceClientFiche />} />
           <Route path="finance/articles" element={<FinanceArticles />} />
