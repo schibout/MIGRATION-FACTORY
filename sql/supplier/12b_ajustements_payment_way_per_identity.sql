@@ -5,7 +5,8 @@
 -- Ne fait que recompiler : le rechargement des tables reste a lancer.
 -- Les colonnes libelle d'un couple <col>/<col>_db restent regies par la regle du depot.
 --
---   way_id selon le mode de paiement SAP : R -> VI, P et PQ -> P, sinon SEPA (etl_default_values, variantes MODE_x)
+--   way_id selon le mode de paiement SAP : transco PAYMENT_MODE (2026-12-18), a defaut
+--   R -> VI, P et PQ -> P, sinon SEPA (etl_default_values, variantes MODE_x)
 --   clean_data.fn_way_id_fournisseur : regle partagee avec payment_address (script 14b)
 -- ============================================================================
 -- Ancienne valeur STANDARD : 1. Seul cet etat initial est modifie : une valeur saisie
@@ -28,7 +29,10 @@ CREATE OR REPLACE FUNCTION clean_data.fn_way_id_fournisseur(p_mode TEXT)
  LANGUAGE sql
  STABLE
 AS $function$
+    -- Transco PAYMENT_MODE d'abord (meme regle que la colonne Mode de paiement IFS de
+    -- l'ecran Finance > Fournisseurs, 2026-12-18), puis variantes MODE_x, puis STANDARD
     SELECT COALESCE(
+        public.get_transcodification('PAYMENT_MODE', NULLIF(TRIM(p_mode), '')),
         public.get_default_value('clean_data.payment_way_per_identity', 'way_id', 'MODE_' || TRIM(p_mode)),
         public.get_default_value('clean_data.payment_way_per_identity', 'way_id'));
 $function$;
