@@ -1,5 +1,6 @@
 import {
     Calculate as CalculIcon,
+    CloudUpload as ChargerIcon,
     FileDownload as ExcelIcon,
     FileUpload as ImportIcon,
     Search as SearchIcon,
@@ -101,6 +102,8 @@ const FinanceFournisseurs: React.FC = () => {
   const [source, setSource] = useState('');
   const [dateArrete, setDateArrete] = useState('');
   const [sync, setSync] = useState<SyncStatus | null>(null);
+  // Chargement des tables IFS clean_data (module ETL fournisseurs, meme suivi que Donnees IFS > Fournisseurs)
+  const [charge, setCharge] = useState<SyncStatus | null>(null);
   const [exporting, setExporting] = useState(false);
   // Import du fichier validé par le métier : date de validation obligatoire, saisie dans la fenêtre
   const [importOpen, setImportOpen] = useState(false);
@@ -132,6 +135,35 @@ const FinanceFournisseurs: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    api.get<SyncStatus>('/ifs-data/fournisseurs/sync').then((r) => setCharge(r.data)).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (charge?.status !== 'running') return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.get<SyncStatus>('/ifs-data/fournisseurs/sync');
+        setCharge(res.data);
+      } catch (err) {
+        console.error('Erreur statut chargement IFS:', err);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [charge?.status]);
+
+  // Module ETL seul : le perimetre de l'ecran est repris tel quel dans les tables clean_data IFS
+  const handleCharger = async () => {
+    try {
+      setError(null);
+      const res = await api.post<SyncStatus>('/ifs-data/fournisseurs/sync', { source: 'mf' });
+      setCharge(res.data);
+    } catch (err: any) {
+      if (err?.response?.status === 409) setCharge(err.response.data);
+      else setError(err?.response?.data?.error ?? 'Impossible de lancer le chargement des tables IFS');
+    }
+  };
 
   // Suivi de la synchronisation en cours (rechargement de la liste à la fin)
   useEffect(() => {
@@ -212,6 +244,7 @@ const FinanceFournisseurs: React.FC = () => {
   };
 
   const running = sync?.status === 'running';
+  const chargeEnCours = charge?.status === 'running';
   const stats = data?.stats;
   const colonnes = data?.colonnes ?? [];
 
@@ -235,21 +268,29 @@ const FinanceFournisseurs: React.FC = () => {
           </Tooltip>
           <Tooltip title="Recharge la table depuis le fichier de sélection et les tables SAP déjà extraites, avec la date d'arrêté saisie, sans appeler SAP">
             <span>
-              <Button variant="outlined" startIcon={<CalculIcon />} onClick={() => handleSync('mf')} disabled={running}>
+              <Button variant="outlined" startIcon={<CalculIcon />} onClick={() => handleSync('mf')} disabled={running || chargeEnCours}>
                 Calculer
               </Button>
             </span>
           </Tooltip>
           <Tooltip title="Ré-extrait de SAP LFA1, LFB1, LFM1, WYT3, ADRC, ADR2 à ADR6, LFBK, TIBAN, BNKA puis recharge la table avec la date d'arrêté saisie">
             <span>
-              <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
+              <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running || chargeEnCours}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Importe le fichier exporté par l'écran, validé par le métier : seuls le N° IFS et l'Identifiant dans Pays Etranger sont repris, les fournisseurs du fichier passent en FICHIER, puis la table est recalculée avec la date de validation comme date d'arrêté">
+          <Tooltip title="Charge les tables IFS (clean_data : supplier, adresses, communications, paiement, fiscalité...) à partir des fournisseurs de cet écran tels qu'ils sont, sans recalcul ni appel SAP. Les fournisseurs sans N° IFS ne sont pas chargés">
             <span>
-              <Button variant="outlined" startIcon={<ImportIcon />} onClick={() => { setImportDate(''); setImportOpen(true); }} disabled={running}>
+              <Button variant="contained" color="secondary" startIcon={<ChargerIcon />} onClick={handleCharger}
+                disabled={running || chargeEnCours || !data?.total}>
+                {chargeEnCours ? 'Chargement IFS…' : 'Charger les tables IFS'}
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title="Importe le fichier exporté par l'écran, validé par le métier. Un nouveau fichier écrase tout : N° IFS, code TVA IFS et Identifiant dans Pays Etranger sont repris du fichier, ses fournisseurs passent en FICHIER, puis la table est recalculée avec la date de validation comme date d'arrêté">
+            <span>
+              <Button variant="outlined" startIcon={<ImportIcon />} onClick={() => { setImportDate(''); setImportOpen(true); }} disabled={running || chargeEnCours}>
                 Importer le fichier validé
               </Button>
             </span>
@@ -268,8 +309,9 @@ const FinanceFournisseurs: React.FC = () => {
         FICHIER = fournisseur du fichier de sélection ; SAP_NOUVEAU = fournisseur absent du fichier, créé dans SAP à partir
         de la date d'arrêté, non marqué pour suppression et hors employés (groupes de comptes ZPER, ZPE1, P001), sans N° IFS.
         Du fichier, seuls le N° SAP, le N° IFS et les codes TVA sont repris : toutes les autres colonnes viennent de SAP (LFA1, LFB1, LFM1,
-        ADRC, ADR6, coordonnées bancaires LFBK / TIBAN / BNKA), pays, conditions de paiement et langue transcodés
-        (COUNTRY, PAY_TERM, LANGUAGE).
+        ADRC, ADR6, coordonnées bancaires LFBK / TIBAN / BNKA), pays, conditions de paiement, langue et mode de paiement
+        transcodés (COUNTRY, PAY_TERM, LANGUAGE, PAYMENT_MODE). Calculer et Synchroniser SAP ne modifient jamais le N° IFS
+        ni le code TVA IFS déjà renseignés.
       </Alert>
 
       <Tabs value={vue} onChange={(_, v: Vue) => { setVue(v); setPage(0); }} sx={{ mb: 1 }}>
@@ -307,6 +349,23 @@ const FinanceFournisseurs: React.FC = () => {
           Échec le {formatDateTime(sync.finished_at)} : {sync.error}
         </Alert>
       )}
+      {chargeEnCours && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Chargement des tables IFS : {charge?.step} — démarré le {formatDateTime(charge?.started_at)}
+          <LinearProgress variant="determinate" value={charge?.progress ?? 0} sx={{ mt: 1 }} />
+        </Alert>
+      )}
+      {charge?.status === 'completed' && (
+        <Alert severity="success" sx={{ mb: 2 }}>
+          Tables IFS chargées le {formatDateTime(charge.finished_at)} : {charge.rows?.toLocaleString('fr-FR')} fournisseurs
+          (détail et contrôles dans Données IFS &gt; Fournisseurs).
+        </Alert>
+      )}
+      {charge?.status === 'failed' && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          Échec du chargement des tables IFS le {formatDateTime(charge.finished_at)} : {charge.error}
+        </Alert>
+      )}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {importResult && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setImportResult(null)}>{importResult}</Alert>}
 
@@ -314,9 +373,9 @@ const FinanceFournisseurs: React.FC = () => {
         <DialogTitle>Importer le fichier validé par le métier</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
           <Typography variant="body2" color="text.secondary">
-            Fichier exporté par cet écran (onglet Fournisseurs). Seules les colonnes « N° IFS » et « Identifiant dans Pays Etranger »
-            sont reprises (case vide = valeur inchangée) ; les fournisseurs du fichier passent en FICHIER. Ces saisies ne sont
-            plus jamais recalculées, toutes les autres colonnes le restent.
+            Fichier exporté par cet écran (onglet Fournisseurs). Un nouveau fichier écrase tout : les colonnes « N° IFS »,
+            « Code TVA IFS » et « Identifiant dans Pays Etranger » sont reprises du fichier (case vide = valeur du fichier de
+            sélection), les fournisseurs du fichier passent en FICHIER. Toutes les autres colonnes sont recalculées depuis SAP.
           </Typography>
           <TextField
             type="date"
