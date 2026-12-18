@@ -126,6 +126,13 @@ BEGIN
    -- DELETE et non TRUNCATE (verrou exclusif) : l'ecran Finance > Fournisseurs
    -- lit les tables pendant le calcul, TRUNCATE provoquait un interblocage
    -- (deadlock du 30/10/2026) ; les lecteurs voient l'ancien contenu jusqu'au COMMIT
+   -- N° IFS et code TVA IFS deja calcules : conserves par Calculer / Synchroniser
+   -- (demande du 2026-12-18) ; seul l'import du fichier valide change le N° IFS
+   DROP TABLE IF EXISTS tmp_fourn_conserve;
+   CREATE TEMP TABLE tmp_fourn_conserve ON COMMIT DROP AS
+   SELECT numero_compte_fournisseur, numero_compte_ifs, code_tva_ifs
+     FROM clean_data.ifs_fournisseurs_perimetre;
+
    DELETE FROM clean_data.ifs_fournisseurs_perimetre;
 
    INSERT INTO clean_data.ifs_fournisseurs_perimetre (
@@ -190,8 +197,8 @@ BEGIN
       p.lifnr,
       p.source,
       -- Numero IFS : jamais calcule ; fichier valide par le metier, sinon fichier
-      -- de selection, NULL pour un SAP_NOUVEAU
-      COALESCE(val.numero_compte_ifs, sf.numero_compte_ifs),
+      -- de selection, NULL pour un SAP_NOUVEAU ; valeur deja en place conservee
+      COALESCE(val.numero_compte_ifs, prec.numero_compte_ifs, sf.numero_compte_ifs),
       public.get_default_value('clean_data.ifs_fournisseurs', 'company'),
       -- N° d'adresse IFS, et non le N° SAP (lfa1.adrnr) : 01 = adresse propre du
       -- fournisseur, ses partenaires suivent en 02, 03... (script 01c)
@@ -209,8 +216,9 @@ BEGIN
       COALESCE(CASE WHEN ident.siret ~ '^[0-9]{14}$' THEN LEFT(ident.siret, 9) END,
                CASE WHEN a.land1 = 'FR' AND sf.siren ~ '^[0-9]{8,9}$' THEN LPAD(sf.siren, 9, '0') END),
       COALESCE(NULLIF(TRIM(a.stceg), ''), sf.tva),
-      -- Codes TVA : repris du fichier (NULL pour un SAP_NOUVEAU)
-      sf.code_tva_ifs,
+      -- Codes TVA : repris du fichier (NULL pour un SAP_NOUVEAU) ; code IFS deja
+      -- en place conserve
+      COALESCE(prec.code_tva_ifs, sf.code_tva_ifs),
       sf.code_tva_sap,
       CASE WHEN a.land1 = 'FR' THEN 'Français' WHEN NULLIF(TRIM(a.land1), '') IS NOT NULL THEN 'Etranger' END,
 
@@ -246,6 +254,7 @@ BEGIN
    FROM perimetre p
    LEFT JOIN fichier sf ON sf.cle_lifnr = p.lifnr
    LEFT JOIN clean_data.ifs_fournisseurs_validation val ON val.numero_compte_fournisseur = p.lifnr
+   LEFT JOIN tmp_fourn_conserve prec ON prec.numero_compte_fournisseur = p.lifnr
    LEFT JOIN raw_data.lfa1 a ON a.lifnr::text = p.lifnr
    -- Donnees comptables : societe STJN en priorite, toutes les societes listees
    LEFT JOIN LATERAL (
