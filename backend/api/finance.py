@@ -1405,12 +1405,12 @@ def _cellule(v):
 @jwt_required()
 def import_fournisseurs_valides():
     """Fichier valide par le metier = l'export de l'ecran (onglet Fournisseurs),
-    avec date_arrete (date de validation, obligatoire). Chaque fournisseur du
-    fichier passe dans clean_data.ifs_fournisseurs_validation : il devient
-    FICHIER, et son N° IFS / ID societe etrangere sont mis a jour quand la case
-    est renseignee (case vide = valeur inchangee). Seules ces colonnes viennent
-    du fichier. La date devient la date d'arrete par defaut, puis le perimetre
-    est recalcule (comme le bouton Calculer)."""
+    avec date_arrete (date de validation, obligatoire). Un nouveau fichier
+    ecrase tout (2026-12-18) : clean_data.ifs_fournisseurs_validation est
+    remplacee par ses lignes (fournisseur FICHIER, N° IFS, code TVA IFS, ID
+    societe etrangere ; case vide = repli sur le fichier de selection), puis le
+    perimetre est recalcule sans conserver les anciennes valeurs. La date
+    devient la date d'arrete par defaut."""
     from openpyxl import load_workbook
 
     try:
@@ -1432,7 +1432,8 @@ def import_fournisseurs_valides():
     lignes = ws.iter_rows(values_only=True)
     entetes = [_cellule(h) for h in next(lignes, ())]
     index = {lib: entetes.index(lib) for lib in
-             (FOURN_LIBELLE[c] for c in ('numero_compte_fournisseur', 'numero_compte_ifs', 'id_societe_etrangere'))
+             (FOURN_LIBELLE[c] for c in ('numero_compte_fournisseur', 'numero_compte_ifs', 'id_societe_etrangere',
+                                          'code_tva_ifs'))
              if lib in entetes}
     cle = FOURN_LIBELLE['numero_compte_fournisseur']
     if cle not in index:
@@ -1446,7 +1447,8 @@ def import_fournisseurs_valides():
     for r in lignes:
         lifnr = lire(r, 'numero_compte_fournisseur')
         if lifnr:
-            saisies[lifnr.zfill(10)] = {'ifs': lire(r, 'numero_compte_ifs'), 'etr': lire(r, 'id_societe_etrangere')}
+            saisies[lifnr.zfill(10)] = {'ifs': lire(r, 'numero_compte_ifs'), 'etr': lire(r, 'id_societe_etrangere'),
+                                        'tva': lire(r, 'code_tva_ifs')}
     if not saisies:
         return jsonify({'error': 'Aucun fournisseur dans le fichier'}), 400
 
@@ -1464,25 +1466,20 @@ def import_fournisseurs_valides():
         'SELECT numero_compte_fournisseur, source, numero_compte_ifs, id_societe_etrangere '
         'FROM clean_data.ifs_fournisseurs_perimetre WHERE numero_compte_fournisseur = ANY(:k)'),
         {'k': list(saisies)})}
-    for lifnr, s in saisies.items():
-        db.session.execute(text(
-            'INSERT INTO clean_data.ifs_fournisseurs_validation AS v (numero_compte_fournisseur, '
-            'numero_compte_ifs, id_societe_etrangere, date_validation, importe_par) '
-            'VALUES (:k, :ifs, :etr, :d, :u) ON CONFLICT (numero_compte_fournisseur) DO UPDATE SET '
-            'numero_compte_ifs = COALESCE(EXCLUDED.numero_compte_ifs, v.numero_compte_ifs), '
-            'id_societe_etrangere = COALESCE(EXCLUDED.id_societe_etrangere, v.id_societe_etrangere), '
-            'date_validation = EXCLUDED.date_validation, importe_le = CURRENT_TIMESTAMP, '
-            'importe_par = EXCLUDED.importe_par'),
-            {'k': lifnr, 'ifs': s['ifs'], 'etr': s['etr'], 'd': date_validation, 'u': user})
+    # Nouveau fichier = nouvelle reference : les validations precedentes sont effacees
+    db.session.execute(text('DELETE FROM clean_data.ifs_fournisseurs_validation'))
+    db.session.execute(text(
+        'INSERT INTO clean_data.ifs_fournisseurs_validation (numero_compte_fournisseur, '
+        'numero_compte_ifs, id_societe_etrangere, code_tva_ifs, date_validation, importe_par) '
+        'VALUES (:k, :ifs, :etr, :tva, :d, :u)'),
+        [{'k': lifnr, 'ifs': s['ifs'], 'etr': s['etr'], 'tva': s['tva'], 'd': date_validation, 'u': user}
+         for lifnr, s in saisies.items()])
 
-    # Un N° IFS ne designe qu'un fournisseur : refus (rien n'est ecrit) sinon
+    # Un N° IFS ne designe qu'un fournisseur dans le fichier : refus (rien n'est ecrit) sinon
     doublons = db.session.execute(text(
-        "SELECT ifs, string_agg(k, ', ' ORDER BY k) AS fournisseurs FROM ("
-        " SELECT COALESCE(v.numero_compte_ifs, p.numero_compte_ifs) AS ifs,"
-        "        COALESCE(v.numero_compte_fournisseur, p.numero_compte_fournisseur) AS k"
-        "   FROM clean_data.ifs_fournisseurs_validation v"
-        "   FULL JOIN clean_data.ifs_fournisseurs_perimetre p USING (numero_compte_fournisseur)) x"
-        " WHERE ifs IS NOT NULL GROUP BY ifs HAVING count(*) > 1 ORDER BY ifs LIMIT 20")).all()
+        "SELECT numero_compte_ifs AS ifs, string_agg(numero_compte_fournisseur, ', ' "
+        "ORDER BY numero_compte_fournisseur) AS fournisseurs FROM clean_data.ifs_fournisseurs_validation "
+        "WHERE numero_compte_ifs IS NOT NULL GROUP BY 1 HAVING count(*) > 1 ORDER BY 1 LIMIT 20")).all()
     if doublons:
         db.session.rollback()
         return jsonify({'error': 'Import refusé, N° IFS attribués à plusieurs fournisseurs : '
@@ -1509,7 +1506,7 @@ def import_fournisseurs_valides():
     }
     reponse, code = _start_sync('fournisseurs', FOURN_SAP_TABLES, 'clean_data.ifs_fournisseurs_perimetre',
                                 lambda conn: conn.execute(
-                                    text('SELECT clean_data.alimenter_ifs_fournisseurs_perimetre(:d)'),
+                                    text('SELECT clean_data.alimenter_ifs_fournisseurs_perimetre(:d, FALSE)'),
                                     {'d': date_validation}).scalar(),
                                 extraire=False)
     return jsonify({'import': resume, 'sync': reponse.get_json()}), code

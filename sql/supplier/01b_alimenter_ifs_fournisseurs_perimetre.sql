@@ -75,10 +75,13 @@ CREATE TABLE IF NOT EXISTS clean_data.ifs_fournisseurs_validation (
     numero_compte_fournisseur VARCHAR      NOT NULL PRIMARY KEY,
     numero_compte_ifs         VARCHAR(20),
     id_societe_etrangere      VARCHAR(100),
+    code_tva_ifs              VARCHAR(20),
     date_validation           DATE         NOT NULL,
     importe_le                TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     importe_par               VARCHAR(100)
 );
+-- Code TVA IFS du fichier valide (2026-12-18)
+ALTER TABLE clean_data.ifs_fournisseurs_validation ADD COLUMN IF NOT EXISTS code_tva_ifs VARCHAR(20);
 COMMENT ON TABLE clean_data.ifs_fournisseurs_validation IS
     'Fournisseurs du fichier valide par le metier (import ecran Finance > Fournisseurs) : source FICHIER, N° IFS et ID societe etrangere imposes au recalcul de ifs_fournisseurs_perimetre';
 
@@ -107,11 +110,15 @@ $function$;
 
 -- Ancienne signature sans parametre : sinon un appel sans argument serait ambigu
 DROP FUNCTION IF EXISTS clean_data.alimenter_ifs_fournisseurs_perimetre();
+DROP FUNCTION IF EXISTS clean_data.alimenter_ifs_fournisseurs_perimetre(DATE);
 
 -- p_date_arrete : saisie dans l'ecran Finance > Fournisseurs ; NULL = valeur
 -- de l'ecran /configuration/valeurs-defaut (meme parametre que le script 01).
+-- p_conserver : TRUE (Calculer / Synchroniser) = N° IFS et code TVA IFS deja en
+-- place gardes ; FALSE (import d'un nouveau fichier valide) = tout repart du fichier.
 -- Retourne le nombre de lignes chargees.
-CREATE OR REPLACE FUNCTION clean_data.alimenter_ifs_fournisseurs_perimetre(p_date_arrete DATE DEFAULT NULL)
+CREATE OR REPLACE FUNCTION clean_data.alimenter_ifs_fournisseurs_perimetre(
+    p_date_arrete DATE DEFAULT NULL, p_conserver BOOLEAN DEFAULT TRUE)
  RETURNS integer
  LANGUAGE plpgsql
 AS $function$
@@ -127,11 +134,12 @@ BEGIN
    -- lit les tables pendant le calcul, TRUNCATE provoquait un interblocage
    -- (deadlock du 30/10/2026) ; les lecteurs voient l'ancien contenu jusqu'au COMMIT
    -- N° IFS et code TVA IFS deja calcules : conserves par Calculer / Synchroniser
-   -- (demande du 2026-12-18) ; seul l'import du fichier valide change le N° IFS
+   -- (demande du 2026-12-18) ; l'import d'un nouveau fichier valide ecrase tout
    DROP TABLE IF EXISTS tmp_fourn_conserve;
    CREATE TEMP TABLE tmp_fourn_conserve ON COMMIT DROP AS
    SELECT numero_compte_fournisseur, numero_compte_ifs, code_tva_ifs
-     FROM clean_data.ifs_fournisseurs_perimetre;
+     FROM clean_data.ifs_fournisseurs_perimetre
+    WHERE p_conserver;
 
    DELETE FROM clean_data.ifs_fournisseurs_perimetre;
 
@@ -218,7 +226,7 @@ BEGIN
       COALESCE(NULLIF(TRIM(a.stceg), ''), sf.tva),
       -- Codes TVA : repris du fichier (NULL pour un SAP_NOUVEAU) ; code IFS deja
       -- en place conserve
-      COALESCE(prec.code_tva_ifs, sf.code_tva_ifs),
+      COALESCE(val.code_tva_ifs, prec.code_tva_ifs, sf.code_tva_ifs),
       sf.code_tva_sap,
       CASE WHEN a.land1 = 'FR' THEN 'Français' WHEN NULLIF(TRIM(a.land1), '') IS NOT NULL THEN 'Etranger' END,
 
