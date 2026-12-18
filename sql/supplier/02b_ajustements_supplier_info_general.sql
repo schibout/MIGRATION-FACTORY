@@ -4,8 +4,8 @@
 -- Remplace la fonction du script 02 : a jouer APRES lui (cf. compile.sh).
 --
 --   default_language_db       : langue SAP du fournisseur au lieu d'une constante
---   association_no            : SIRET de 13 chiffres ou plus, sinon vide
---                               (les SIREN et les valeurs comme 0 sont ecartes)
+--   association_no            : SIREN (9 chiffres) si le fournisseur en a un, sinon vide
+--                               (demande du 2026-12-18 ; avant : SIRET de 13 chiffres ou plus)
 --   identifier_ref_validation : lu dans etl_default_values, au lieu d'un CASE
 --   country, creation_date, suppliers_own_id, identifier_reference : vides
 --                               (country_db reste renseigne)
@@ -79,7 +79,7 @@ BEGIN
         CURRENT_TIMESTAMP as updated_timestamp,
         FALSE as is_deleted,
         SUBSTRING(f.cle_pays, 1, 2) as country_db,
-        CASE WHEN f.siret ~ '^[0-9]{13,}$' THEN SUBSTRING(f.siret, 1, 20) END as association_no,
+        CASE WHEN f.numero_siren ~ '^[0-9]{9}$' THEN f.numero_siren END as association_no,
         public.get_default_value('clean_data.supplier_info_general', 'party') as party,
         public.get_default_value('clean_data.supplier_info_general', 'default_domain') as default_domain,
         public.get_default_value('clean_data.supplier_info_general', 'default_language') as default_language,
@@ -111,7 +111,7 @@ BEGIN
 
     RAISE NOTICE '=== STATISTIQUES QUALITÉ ===';
     RAISE NOTICE 'Total fournisseurs: %', (SELECT COUNT(*) FROM clean_data.supplier_info_general);
-    RAISE NOTICE 'Fournisseurs avec SIRET: %', (SELECT COUNT(*) FROM clean_data.supplier_info_general WHERE association_no IS NOT NULL);
+    RAISE NOTICE 'Fournisseurs avec SIREN (association_no): %', (SELECT COUNT(*) FROM clean_data.supplier_info_general WHERE association_no IS NOT NULL);
     RAISE NOTICE 'Fournisseurs B2B: %', (SELECT COUNT(*) FROM clean_data.supplier_info_general WHERE b2b_supplier = 'TRUE');
     RAISE NOTICE 'Répartition par pays: FR=%, Autres=%',
                  (SELECT COUNT(*) FROM clean_data.supplier_info_general WHERE country_db = 'FR'),
