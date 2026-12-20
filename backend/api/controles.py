@@ -403,3 +403,133 @@ def export(domaine):
                      [(defs[a.code]['gravite'], defs[a.code]['groupe'], defs[a.code]['controle'], a.n_sap, a.n_ifs,
                        a.nom, a.pays, a.valeur, defs[a.code]['correction']) for a in lignes], set())
     return _envoyer(wb, dom['fichier'])
+
+
+# ---------------------------------------------------------------------------
+# Fournisseurs manquants : fournisseurs NON exportes (absents du perimetre ou sans N° IFS)
+# dont IFS aura besoin, une ligne par fournisseur avec la ou les causes :
+#   - seul fournisseur (fiche info-achat EINA/EINE) d'articles exportes (purchase_part)
+#     qu'aucun fournisseur exporte ne couvre ;
+#   - fournisseur ou fournisseur de facturation de commandes d'achat ouvertes exportees
+#     (clean_data.commande_achat_ifs).
+# ---------------------------------------------------------------------------
+_MANQUANTS_SQL = r"""
+WITH exporte AS (
+    SELECT LTRIM(numero_compte_fournisseur, '0') AS lifnr FROM clean_data.ifs_fournisseurs_perimetre
+     WHERE numero_compte_ifs IS NOT NULL
+), liens AS (
+    -- Memes filtres que alimenter_purchase_part_supplier (cf. ifs_fournisseurs._ARTICLES_NON_EXPORTES)
+    SELECT DISTINCT LTRIM(TRIM(eina.lifnr), '0') AS lifnr,
+           CASE WHEN eine.ekorg = '9000' THEN 'CS' ELSE 'SJ' END AS contract,
+           SUBSTRING(TRIM(LTRIM(a.numero_article, '0')), 1, 25) AS part_no
+      FROM raw_data.eina eina
+      JOIN raw_data.eine eine ON eine.infnr = eina.infnr AND eine.mandt = '700'
+      JOIN clean_data.v_article_perimetre_sap a ON a.numero_article = eina.matnr::text
+     WHERE eine.ekorg IN ('9200', '9000')
+       AND COALESCE(eina.loekz, '') = '' AND COALESCE(eine.loekz, '') = ''
+       AND TRIM(eina.matnr) <> '' AND TRIM(eina.lifnr) <> ''
+), liens_exportes AS (
+    -- Articles exportes vers IFS seulement
+    SELECT l.* FROM liens l JOIN (SELECT DISTINCT part_no, contract FROM clean_data.purchase_part) pp USING (part_no, contract)
+), couverts AS (
+    -- Article (site) ayant deja un fournisseur exporte : dans les liens ou dans purchase_part_supplier
+    SELECT part_no, contract FROM liens_exportes WHERE lifnr IN (SELECT lifnr FROM exporte)
+    UNION
+    SELECT part_no, contract FROM clean_data.purchase_part_supplier WHERE part_no IS NOT NULL AND contract IS NOT NULL
+), articles AS (
+    SELECT l.lifnr, count(*) AS nb_articles,
+           string_agg(l.part_no || ' (' || l.contract || ')', ', ' ORDER BY l.part_no) AS liste
+      FROM liens_exportes l
+     WHERE l.lifnr NOT IN (SELECT lifnr FROM exporte)
+       AND (l.part_no, l.contract) NOT IN (SELECT part_no, contract FROM couverts)
+     GROUP BY l.lifnr
+), cdes AS (
+    SELECT LTRIM(fournisseur_sap, '0') AS lifnr, count(DISTINCT num_commande_sap) AS nb_commandes,
+           count(*) AS nb_lignes, string_agg(DISTINCT num_commande_sap, ', ') AS liste,
+           max(CASE WHEN date_creation ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}$' THEN to_date(date_creation, 'DD/MM/YYYY') END) AS derniere
+      FROM clean_data.commande_achat_ifs WHERE COALESCE(fournisseur_sap, '') <> ''
+     GROUP BY 1
+), factu AS (
+    SELECT LTRIM(fournisseur_facturation_sap, '0') AS lifnr, count(DISTINCT num_commande_sap) AS nb_commandes
+      FROM clean_data.commande_achat_ifs
+     WHERE COALESCE(fournisseur_facturation_sap, '') <> '' AND fournisseur_facturation_sap <> fournisseur_sap
+     GROUP BY 1
+), candidats AS (
+    SELECT lifnr FROM articles
+    UNION SELECT lifnr FROM cdes WHERE lifnr NOT IN (SELECT lifnr FROM exporte)
+    UNION SELECT lifnr FROM factu WHERE lifnr NOT IN (SELECT lifnr FROM exporte)
+)
+SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_sap(s.erdat) AS date_creation,
+       s.land1 AS pays, s.ort01 AS ville, s.ktokk AS groupe_comptes,
+       NULLIF(concat_ws(', ', CASE WHEN s.loevm = 'X' THEN 'marqué pour suppression' END,
+                        CASE WHEN s.sperr = 'X' THEN 'bloqué en comptabilisation' END,
+                        CASE WHEN s.sperm = 'X' THEN 'bloqué en achat' END), '') AS statut_sap,
+       CASE WHEN s.lifnr IS NULL THEN 'Inconnu de SAP (LFA1)'
+            WHEN p.numero_compte_fournisseur IS NOT NULL THEN 'Dans le périmètre, sans N° IFS'
+            ELSE 'Absent du périmètre fournisseurs' END AS situation,
+       COALESCE(a.nb_articles, 0) AS nb_articles, a.liste AS articles,
+       COALESCE(o.nb_commandes, 0) AS nb_commandes, COALESCE(o.nb_lignes, 0) AS nb_lignes_commande,
+       o.derniere AS derniere_commande, o.liste AS commandes,
+       COALESCE(f.nb_commandes, 0) AS nb_commandes_facturation,
+       concat_ws(' ; ',
+           CASE WHEN a.nb_articles > 0 THEN 'Absent du lien article fournisseur : seul fournisseur de '
+                || a.nb_articles || ' article(s) exporté(s)' END,
+           CASE WHEN o.nb_commandes > 0 THEN 'Absent des commandes d''achat : ' || o.nb_commandes
+                || ' commande(s) ouverte(s) exportée(s)' END,
+           CASE WHEN f.nb_commandes > 0 THEN 'Fournisseur de facturation de ' || f.nb_commandes
+                || ' commande(s) ouverte(s) exportée(s)' END) AS cause,
+       CASE WHEN s.loevm = 'X' OR s.sperr = 'X' OR s.sperm = 'X'
+            THEN 'Fournisseur supprimé ou bloqué dans SAP : clôturer ses commandes, supprimer ses fiches info-achat '
+                 'ou le débloquer et l''ajouter au fichier validé'
+            WHEN p.numero_compte_fournisseur IS NOT NULL THEN 'Attribuer un N° IFS dans le fichier validé'
+            ELSE 'Ajouter le fournisseur au fichier validé avec un N° IFS' END AS correction
+  FROM candidats c
+  LEFT JOIN LATERAL (SELECT * FROM raw_data.lfa1 x WHERE LTRIM(x.lifnr, '0') = c.lifnr LIMIT 1) s ON TRUE
+  LEFT JOIN clean_data.ifs_fournisseurs_perimetre p ON LTRIM(p.numero_compte_fournisseur, '0') = c.lifnr
+  LEFT JOIN articles a ON a.lifnr = c.lifnr
+  LEFT JOIN cdes o ON o.lifnr = c.lifnr
+  LEFT JOIN factu f ON f.lifnr = c.lifnr
+ ORDER BY COALESCE(a.nb_articles, 0) + COALESCE(o.nb_commandes, 0) DESC, 1
+"""
+
+# (colonne, libelle) : ordre de l'ecran et du rapport Excel
+MANQUANTS_COLONNES = [
+    ('numero_sap', 'N° fournisseur SAP'), ('nom', 'Nom'), ('date_creation', 'Date de création SAP'),
+    ('pays', 'Pays'), ('ville', 'Ville'), ('groupe_comptes', 'Groupe de comptes'), ('statut_sap', 'Statut SAP'),
+    ('situation', 'Situation'), ('nb_articles', 'Articles sans autre fournisseur'), ('articles', 'Articles (site)'),
+    ('nb_commandes', "Commandes d'achat ouvertes"), ('nb_lignes_commande', 'Lignes de commande'),
+    ('derniere_commande', 'Dernière commande'), ('commandes', 'N° de commande'),
+    ('nb_commandes_facturation', 'Commandes en facturation'), ('cause', 'Cause'),
+    ('correction', 'Correction attendue'),
+]
+
+
+def _manquants():
+    return db.session.execute(text(_MANQUANTS_SQL)).mappings().all()
+
+
+@controles_blueprint.route('/fournisseurs-manquants', methods=['GET'])
+@jwt_required()
+def fournisseurs_manquants():
+    """Bouton Generer : une ligne par fournisseur non exporte dont IFS aura besoin."""
+    rows = _manquants()
+    return jsonify({
+        'rows': [{k: (v.isoformat() if hasattr(v, 'isoformat') else v) for k, v in r.items()} for r in rows],
+        'colonnes': [{'key': k, 'label': lib} for k, lib in MANQUANTS_COLONNES],
+        'stats': {'fournisseurs': len(rows), 'articles': sum(1 for r in rows if r['nb_articles']),
+                  'commandes': sum(1 for r in rows if r['nb_commandes'] or r['nb_commandes_facturation'])},
+        'calcule_le': datetime.now().isoformat(timespec='seconds'),
+    })
+
+
+@controles_blueprint.route('/fournisseurs-manquants/export.xlsx', methods=['GET'])
+@jwt_required()
+def export_fournisseurs_manquants():
+    from openpyxl import Workbook
+
+    rows = _manquants()
+    db.session.commit()  # liberer la transaction de lecture avant la generation
+    wb = Workbook()
+    _feuille_tableau(wb.active, 'Fournisseurs manquants', MANQUANTS_COLONNES,
+                     [tuple(r[k] for k, _ in MANQUANTS_COLONNES) for r in rows], set())
+    return _envoyer(wb, 'fournisseurs_manquants')

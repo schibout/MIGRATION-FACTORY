@@ -1,4 +1,9 @@
-import { People as ClientIcon, Rule as ControleIcon, Store as FournisseurIcon } from '@mui/icons-material';
+import {
+    People as ClientIcon,
+    PersonSearch as ManquantIcon,
+    Rule as ControleIcon,
+    Store as FournisseurIcon,
+} from '@mui/icons-material';
 import { Box, Card, CardActionArea, Grid, Typography } from '@mui/material';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -11,6 +16,13 @@ const controles = [
     icon: <FournisseurIcon sx={{ fontSize: 48, color: '#6d4c41' }} />,
     description: 'Contradictions du périmètre fournisseurs (SAP, fichier validé, tables IFS chargées) à faire corriger '
       + 'avant le chargement dans IFS, rapport Excel pour les fonctionnels',
+  },
+  {
+    title: 'Fournisseurs manquants',
+    path: '/finance/controles/fournisseurs-manquants',
+    icon: <ManquantIcon sx={{ fontSize: 48, color: '#c62828' }} />,
+    description: 'Fournisseurs non exportés vers IFS mais seuls fournisseurs d\'articles exportés (lien article '
+      + 'fournisseur) ou fournisseurs de commandes d\'achat ouvertes : tableau avec la cause, export Excel',
   },
   {
     title: 'Contrôle clients',
