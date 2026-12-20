@@ -17,7 +17,7 @@ Lecture seule. Les noms de controles viennent des listes du module, jamais de la
 import hashlib
 from datetime import datetime
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from flask_jwt_extended import jwt_required
 from sqlalchemy import text
 
@@ -217,6 +217,9 @@ WITH base AS MATERIALIZED (
            count(*) OVER (PARTITION BY NULLIF(UPPER(REPLACE(c.vat_number, ' ', '')), '')) AS nb_tva,
            count(*) OVER (PARTITION BY c.siren) AS nb_siren
       FROM clean_data.v_finance_client c
+), vue AS MATERIALIZED (
+    -- Vue couteuse (3 s) : calculee une seule fois pour tous ses controles
+    SELECT * FROM clean_data.v_finance_client_controle
 )"""
 
 _CLI_BLOCAGES = (('deletion_flag', 'supprimé'), ('accounting_delete_flag', 'supprimé en comptabilité'),
@@ -279,7 +282,14 @@ _VUE_CORRECTION = {
 
 
 def _vue_clients():
-    """Controles de la vue presents aujourd'hui (une vue a zero ligne ne dit pas ses controles)."""
+    """Controles de la vue presents aujourd'hui (une vue a zero ligne ne dit pas ses controles).
+    Code = 'vue_' + md5 du libelle, calcule a l'identique en SQL (_anomalies_clients)."""
+    if 'vue_clients' not in g:  # une lecture de la vue (3 s) par requete HTTP
+        g.vue_clients = _lire_vue_clients()
+    return g.vue_clients
+
+
+def _lire_vue_clients():
     return [{'code': 'vue_' + hashlib.md5(r.controle.encode()).hexdigest()[:10],
              'gravite': _VUE_GRAVITE.get(r.gravite, 'À vérifier'), 'groupe': r.categorie, 'controle': r.controle,
              'correction': _VUE_CORRECTION.get(r.categorie, 'Corriger dans Finance > Clients')}
@@ -299,12 +309,9 @@ def _anomalies_clients():
     branches = [f"SELECT '{c}' AS code, b.cle AS n_sap, b.numero_ifs AS n_ifs, b.name_1 AS nom, "
                 f"b.country AS pays, ({val})::text AS valeur FROM base b WHERE {cond}"
                 for c, _, _, _, _, cond, val in CONTROLES_CLIENTS]
-    for d in _vue_clients():
-        controle = d['controle'].replace("'", "''")
-        branches.append(
-            f"SELECT '{d['code']}', v.cle, v.numero_ifs, v.client, c.country, "
-            "concat_ws(' ; ', v.element, v.detail) FROM clean_data.v_finance_client_controle v "
-            f"LEFT JOIN base c ON c.cle = v.cle WHERE v.controle = '{controle}'")
+    branches.append(
+        "SELECT 'vue_' || left(md5(v.controle), 10), v.cle, v.numero_ifs, v.client, c.country, "
+        "concat_ws(' ; ', v.element, v.detail) FROM vue v LEFT JOIN base c ON c.cle = v.cle")
     return f"{_CLI_BASE}, anomalies AS ({' UNION ALL '.join(branches)})"
 
 
