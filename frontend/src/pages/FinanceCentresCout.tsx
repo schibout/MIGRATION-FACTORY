@@ -111,6 +111,9 @@ const FinanceCentresCout: React.FC = () => {
   const [appliques, setAppliques] = useState<Filtres>(FILTRES_VIDES);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Export : secondes écoulées pendant la préparation (durée inconnue côté serveur), puis % téléchargé
+  const [exportSecondes, setExportSecondes] = useState(0);
+  const [exportPct, setExportPct] = useState<number | null>(null);
 
   const filtres = { vue, ...appliques };
   const modifie = JSON.stringify(saisie) !== JSON.stringify(appliques);
@@ -177,8 +180,14 @@ const FinanceCentresCout: React.FC = () => {
   const handleExport = async () => {
     try {
       setExporting(true);
+      setExportSecondes(0);
+      setExportPct(null);
       setError(null);
-      const res = await api.get('/finance/centres-cout/export.xlsx', { params: filtres, responseType: 'blob' });
+      const res = await api.get('/finance/centres-cout/export.xlsx', {
+        params: filtres,
+        responseType: 'blob',
+        onDownloadProgress: (e) => setExportPct(e.total ? Math.round((e.loaded / e.total) * 100) : null),
+      });
       const match = /filename="?([^";]+)"?/.exec(res.headers['content-disposition'] ?? '');
       const url = window.URL.createObjectURL(res.data);
       const link = document.createElement('a');
@@ -195,6 +204,12 @@ const FinanceCentresCout: React.FC = () => {
       setExporting(false);
     }
   };
+
+  useEffect(() => {
+    if (!exporting) return undefined;
+    const timer = setInterval(() => setExportSecondes((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [exporting]);
 
   const running = sync?.status === 'running';
   const stats = data?.stats;
@@ -266,6 +281,14 @@ const FinanceCentresCout: React.FC = () => {
         </Box>
       )}
 
+      {exporting && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {exportPct === null
+            ? `Préparation du fichier Excel (${(data?.total ?? 0).toLocaleString('fr-FR')} lignes) : ${exportSecondes} s écoulées. Compter environ 2 min 30 pour l'export complet du détail comptable.`
+            : `Téléchargement du fichier : ${exportPct} %`}
+          <LinearProgress variant={exportPct === null ? 'indeterminate' : 'determinate'} value={exportPct ?? 0} sx={{ mt: 1 }} />
+        </Alert>
+      )}
       {running && (
         <Alert severity="info" sx={{ mb: 2 }}>
           {sync?.step} — démarrée le {formatDateTime(sync?.started_at)}
