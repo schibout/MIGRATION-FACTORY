@@ -54,10 +54,11 @@ Articles (clean_data.article_perimetre : article_sap, SAP_NOUVEAU = crees apres 
   GET|POST /api/v1/finance/articles/sync      corps {source, date_arrete}
 Centres de cout (migrations 154, 156, 157 : clean_data.centre_cout, centre_cout_montant, centre_cout_nature) :
   GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes | natures
-                                         (detail comptable centre x compte x annee) ;
+                                         (detail comptable centre x compte x annee, rubrique IFS
+                                         de la transco COST_BUCKET, migration 158) ;
                                          filtres search, annee_debut, annee_fin, ifs (avec|sans), actif
   GET  /api/v1/finance/centres-cout/export.xlsx  onglets centres + detail par periode ;
-                                         vue=natures : onglet unique du detail comptable
+                                         vue=natures : detail comptable + correspondance des comptes
   GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, COSP) ;
                                          {"source": "mf"} = Calculer
   POST /api/v1/finance/articles/import/suggest-mapping|validate-mapping|execute
@@ -2655,6 +2656,15 @@ CC_LIBELLE = {
     'classe': 'Classe (dépense / revenu / autre)',
     'compte_pcg_fr': 'Compte PCG France (SKB1-ALTKT)',
     'libelle_pcg_fr': 'Libellé PCG France (SKAT)',
+    'rubrique_ifs': 'Rubrique de coûts IFS',
+    'libelle_rubrique': 'Libellé rubrique IFS',
+    'type_rubrique': 'Type de rubrique de coûts',
+    'cout_approprie': 'Approprié / irrécupérable',
+    'cout_direct': 'Direct / indirect',
+    'cout_fixe': 'Variable / fixe',
+    'statut_rubrique': 'Statut rubrique',
+    'nb_centres': 'Nombre de centres',
+    'annees': 'Années',
     **{f'p{i:02d}': f'P{i:02d}' for i in range(1, 13)},
     'p13_16': 'P13-16 (périodes spéciales)',
     'total': 'Total année (débit + / crédit −)',
@@ -2669,9 +2679,31 @@ CC_COLONNES = {
     # Extraction comptable : une ligne par centre x compte x annee, signe SAP
     'natures': ['societe', 'perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
                 'responsable', 'centre_profit', 'compte', 'libelle_nature', 'type_nature',
-                'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr', 'devise',
-                'annee'] + CC_PERIODES,
+                'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr'] + [
+                'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
+                'cout_fixe', 'statut_rubrique', 'devise', 'annee'] + CC_PERIODES,
 }
+# Rubrique IFS : transco COST_BUCKET (compte -> rubrique) + referentiel public.ifs_rubrique_cout
+# (migration 158), jointe a la lecture pour refleter tout de suite les corrections des comptables.
+CC_RUBRIQUE = {
+    'rubrique_ifs': 'r.target_value',
+    'libelle_rubrique': 'ru.description',
+    'type_rubrique': 'ru.type_cout',
+    'cout_approprie': 'ru.approprie',
+    'cout_direct': 'ru.direct',
+    'cout_fixe': 'ru.variable',
+    'statut_rubrique': ("CASE WHEN r.id IS NULL THEN 'Sans rubrique' "
+                        "WHEN r.created_by = 'proposition_auto' AND r.updated_by IS NULL "
+                        "THEN 'Proposition à valider' ELSE 'Validée' END"),
+}
+CC_JOIN_RUBRIQUE = (
+    'LEFT JOIN public."TranscodificationTable" r ON r.category = \'COST_BUCKET\' AND r.is_active '
+    'AND r.source_value = m.compte '
+    'LEFT JOIN LATERAL (SELECT * FROM public.ifs_rubrique_cout x WHERE x.code = r.target_value '
+    "ORDER BY x.site = 'SJ' DESC, x.site <> '' DESC LIMIT 1) ru ON true ")
+CC_CORRESPONDANCE = ['compte', 'libelle_nature', 'type_nature', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr',
+                     'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
+                     'cout_fixe', 'statut_rubrique', 'nb_centres', 'annees', 'total']
 CC_COLS_NATURE = {'compte', 'libelle_nature', 'type_nature', 'type_nature_libelle', 'classe',
                   'compte_pcg_fr', 'libelle_pcg_fr', 'annee'} | set(CC_PERIODES)
 
@@ -2698,6 +2730,7 @@ def _cc_requete(vue):
         centre.append('(c.centre_cout ILIKE :s OR c.libelle ILIKE :s OR c.description ILIKE :s '
                       'OR c.centre_cout_ifs ILIKE :s OR c.libelle_ifs ILIKE :s OR c.responsable ILIKE :s'
                       + (' OR m.compte ILIKE :s OR m.libelle_nature ILIKE :s OR m.compte_pcg_fr ILIKE :s'
+                         ' OR r.target_value ILIKE :s'
                          if vue == 'natures' else '') + ')')
         params['s'] = f'%{search}%'
     ifs = request.args.get('ifs')
@@ -2713,10 +2746,12 @@ def _cc_requete(vue):
             params[borne] = int(v)
     mesures = 'm.depenses, m.revenus, m.autres, m.revenus - m.depenses - m.autres AS solde'
     if vue == 'natures':
-        cols = ', '.join(('m.' if c in CC_COLS_NATURE else 'c.') + c for c in CC_COLONNES[vue])
+        cols = ', '.join(f'{CC_RUBRIQUE[c]} AS {c}' if c in CC_RUBRIQUE
+                         else ('m.' if c in CC_COLS_NATURE else 'c.') + c for c in CC_COLONNES[vue])
         where = ' AND '.join(centre + montant) or 'TRUE'
         return (f'SELECT {cols} FROM clean_data.centre_cout_nature m '
                 'JOIN clean_data.centre_cout c USING (perimetre_analytique, centre_cout) '
+                f'{CC_JOIN_RUBRIQUE}'
                 f'WHERE {where} ORDER BY c.perimetre_analytique, c.centre_cout, m.compte, m.annee'), params
     cols = ', '.join(('m.' if c in ('annee', 'periode') else 'c.') + c
                      for c in CC_COLONNES[vue] if c not in CC_MESURES)
@@ -2788,12 +2823,20 @@ def export_centres_cout_excel():
                else (('centres', 'Centres de coût'), ('periodes', 'Détail par période')))
     for vue, titre in onglets:
         sql, params = _cc_requete(vue)
-        feuilles.append((vue, titre, db.session.execute(text(sql), params).all()))
+        feuilles.append((CC_COLONNES[vue], titre, db.session.execute(text(sql), params).all()))
+    if _cc_vue() == 'natures':   # une ligne par compte des lignes filtrees, pour valider les rubriques
+        sql, params = _cc_requete('natures')
+        feuilles.append((CC_CORRESPONDANCE, 'Correspondance comptes', db.session.execute(text(
+            'SELECT compte, max(libelle_nature), max(type_nature), max(classe), max(compte_pcg_fr), '
+            'max(libelle_pcg_fr), max(rubrique_ifs), max(libelle_rubrique), max(type_rubrique), '
+            'max(cout_approprie), max(cout_direct), max(cout_fixe), max(statut_rubrique), '
+            "count(DISTINCT perimetre_analytique || centre_cout), min(annee) || '-' || max(annee), sum(total) "
+            f'FROM ({sql}) q GROUP BY compte ORDER BY compte'), params).all()))
     db.session.commit()  # liberer la transaction de lecture avant la generation
     wb = Workbook()
-    for i, (vue, titre, rows) in enumerate(feuilles):
+    for i, (colonnes, titre, rows) in enumerate(feuilles):
         _feuille_tableau(wb.active if i == 0 else wb.create_sheet(), titre,
-                         [(c, CC_LIBELLE[c]) for c in CC_COLONNES[vue]], rows, set(CC_MESURES + CC_PERIODES))
+                         [(c, CC_LIBELLE[c]) for c in colonnes], rows, set(CC_MESURES + CC_PERIODES))
     return _envoyer(wb, 'centres_cout_comptable' if _cc_vue() == 'natures' else 'centres_cout')
 
 
@@ -2813,6 +2856,7 @@ def start_cc_sync():
 def _cc_charger(conn):
     n = conn.execute(text('SELECT clean_data.alimenter_centre_cout()')).scalar()
     conn.execute(text('SELECT clean_data.alimenter_centre_cout_nature()'))  # migration 157
+    conn.execute(text('SELECT clean_data.proposer_rubrique_cout()'))  # nouveaux comptes, migration 158
     return n
 
 

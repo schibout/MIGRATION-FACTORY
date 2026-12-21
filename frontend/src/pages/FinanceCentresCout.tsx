@@ -78,7 +78,7 @@ const ONGLETS: { value: Vue; label: string; description: string }[] = [
   { value: 'periodes', label: 'Détail par période',
     description: 'Une ligne par centre de coût, année et période (13 à 16 = périodes spéciales de clôture).' },
   { value: 'natures', label: 'Détail comptable',
-    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO) et année, avec le libellé du compte, le type de nature, le compte PCG France, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). L'export Excel de cet onglet ne contient que ce détail ; filtrer par année l'accélère." },
+    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO) et année, avec le libellé du compte, le type de nature, le compte PCG France, la rubrique de coûts IFS, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). La rubrique vient de Paramétrage > Transcodification (catégorie COST_BUCKET) : les propositions automatiques sont « à valider » tant qu'elles n'y ont pas été modifiées. L'export Excel de cet onglet contient ce détail et un onglet de correspondance des comptes ; filtrer par année l'accélère." },
 ];
 
 const euros = (v: number | null | undefined) =>
@@ -196,7 +196,7 @@ const FinanceCentresCout: React.FC = () => {
         </Typography>
         <Box sx={{ ml: 'auto', display: 'flex', gap: 1 }}>
           <Tooltip title={vue === 'natures'
-            ? 'Extraction comptable Excel des lignes filtrées : centre × compte × année, montants par période'
+            ? 'Extraction comptable Excel des lignes filtrées : centre × compte × année, montants par période, et un onglet de correspondance compte → rubrique IFS'
             : 'Classeur Excel des lignes filtrées : onglet par centre de coût et onglet détail par période'}>
             <span>
               <Button variant="outlined" color="success" startIcon={<ExcelIcon />} onClick={handleExport} disabled={exporting || !data?.total}>
@@ -273,7 +273,7 @@ const FinanceCentresCout: React.FC = () => {
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField
           size="small"
-          placeholder={vue === 'natures' ? 'Centre, compte, libellé du compte, responsable…' : 'Centre SAP ou IFS, libellé, responsable…'}
+          placeholder={vue === 'natures' ? 'Centre, compte, libellé du compte, rubrique IFS, responsable…' : 'Centre SAP ou IFS, libellé, responsable…'}
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={(e) => {
