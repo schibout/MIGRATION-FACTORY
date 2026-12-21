@@ -52,6 +52,11 @@ Articles (clean_data.article_perimetre : article_sap, SAP_NOUVEAU = crees apres 
   GET  /api/v1/finance/articles/destinations  segments type x destination, vues, fichiers
   GET  /api/v1/finance/articles/export.xlsx
   GET|POST /api/v1/finance/articles/sync      corps {source, date_arrete}
+Centres de cout (migration 154 : clean_data.centre_cout + centre_cout_montant) :
+  GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes ;
+                                         filtres search, annee_debut, annee_fin, ifs (avec|sans), actif
+  GET  /api/v1/finance/centres-cout/export.xlsx  onglets centres + detail par periode
+  GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, COSP) ; {"source": "mf"} = Calculer
   POST /api/v1/finance/articles/import/suggest-mapping|validate-mapping|execute
                                          import du fichier valide, formats de l'import generique
 """
@@ -2606,6 +2611,166 @@ def executer_import_articles():
         'mode': 'upsert',
         'sync': reponse.get_json(),
     })
+
+
+# ---------------------------------------------------------------------------
+# Centres de cout (migration 154) : clean_data.centre_cout (CSKS / CSKT + centre IFS
+# de la transco COST_CENTER) et clean_data.centre_cout_montant (COSP reel par periode).
+# ---------------------------------------------------------------------------
+
+CC_SAP_TABLES = ['CSKS', 'CSKT', 'COSP']
+CC_LIBELLE = {
+    'perimetre_analytique': 'Périmètre analytique (KOKRS)',
+    'centre_cout': 'Centre de coût SAP (KOSTL)',
+    'libelle': 'Libellé SAP (CSKT-KTEXT)',
+    'description': 'Description SAP (CSKT-LTEXT)',
+    'centre_cout_ifs': 'Centre de coût IFS',
+    'libelle_ifs': 'Libellé IFS (transcodification)',
+    'societe': 'Société (BUKRS)',
+    'categorie': 'Catégorie (KOSAR)',
+    'responsable': 'Responsable (VERAK)',
+    'service': 'Service (ABTEI)',
+    'division': 'Division (WERKS)',
+    'secteur': "Domaine d'activité (GSBER)",
+    'centre_profit': 'Centre de profit (PRCTR)',
+    'devise': 'Devise (WAERS)',
+    'valide_du': 'Valide du (DATAB)',
+    'valide_au': 'Valide au (DATBI)',
+    'actif': 'Actif',
+    'bloque_reel': 'Bloqué coûts réels (BKZKP)',
+    'annee': 'Année',
+    'periode': 'Période',
+    'depenses': 'Dépenses (natures 6)',
+    'revenus': 'Revenus (natures 7)',
+    'autres': 'Autres natures',
+    'solde': 'Solde (revenus − dépenses − autres)',
+}
+CC_MESURES = ['depenses', 'revenus', 'autres', 'solde']
+CC_COLONNES = {
+    'centres': ['perimetre_analytique', 'centre_cout', 'libelle', 'description', 'centre_cout_ifs',
+                'libelle_ifs', 'societe', 'categorie', 'responsable', 'service', 'division', 'secteur',
+                'centre_profit', 'devise', 'valide_du', 'valide_au', 'actif', 'bloque_reel'] + CC_MESURES,
+    'periodes': ['perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
+                 'annee', 'periode'] + CC_MESURES,
+}
+
+
+def _cc_vue():
+    return 'periodes' if request.args.get('vue') == 'periodes' else 'centres'
+
+
+def _cc_kind(col):
+    if col in CC_MESURES:
+        return 'montant'
+    if col in ('actif', 'bloque_reel'):
+        return 'bool'
+    return 'date' if col.startswith('valide_') else 'text'
+
+
+def _cc_requete(vue):
+    """(SQL sans LIMIT, params) au grain de la vue, filtres de l'ecran."""
+    params = {}
+    centre, montant = [], []
+    search = (request.args.get('search') or '').strip()
+    if search:
+        centre.append('(c.centre_cout ILIKE :s OR c.libelle ILIKE :s OR c.description ILIKE :s '
+                      'OR c.centre_cout_ifs ILIKE :s OR c.libelle_ifs ILIKE :s OR c.responsable ILIKE :s)')
+        params['s'] = f'%{search}%'
+    ifs = request.args.get('ifs')
+    if ifs in ('avec', 'sans'):
+        centre.append('c.centre_cout_ifs IS ' + ('NOT NULL' if ifs == 'avec' else 'NULL'))
+    actif = request.args.get('actif')
+    if actif in ('oui', 'non'):
+        centre.append('c.actif' if actif == 'oui' else 'NOT c.actif')
+    for borne, op in (('annee_debut', '>='), ('annee_fin', '<=')):
+        v = request.args.get(borne) or ''
+        if v.isdigit():
+            montant.append(f'm.annee {op} :{borne}')
+            params[borne] = int(v)
+    mesures = 'm.depenses, m.revenus, m.autres, m.revenus - m.depenses - m.autres AS solde'
+    cols = ', '.join(('m.' if c in ('annee', 'periode') else 'c.') + c
+                     for c in CC_COLONNES[vue] if c not in CC_MESURES)
+
+    if vue == 'periodes':
+        where = ' AND '.join(centre + montant) or 'TRUE'
+        sql = (f'SELECT {cols}, {mesures} FROM clean_data.centre_cout_montant m '
+               'JOIN clean_data.centre_cout c USING (perimetre_analytique, centre_cout) '
+               f'WHERE {where} ORDER BY c.perimetre_analytique, c.centre_cout, m.annee, m.periode')
+    else:
+        where_m = ('WHERE ' + ' AND '.join(montant)) if montant else ''
+        where_c = ' AND '.join(centre) or 'TRUE'
+        sql = (f'SELECT {cols}, COALESCE(m.depenses, 0) AS depenses, COALESCE(m.revenus, 0) AS revenus, '
+               'COALESCE(m.autres, 0) AS autres, '
+               'COALESCE(m.revenus - m.depenses - m.autres, 0) AS solde '
+               'FROM clean_data.centre_cout c LEFT JOIN ('
+               ' SELECT perimetre_analytique, centre_cout, sum(depenses) AS depenses, '
+               ' sum(revenus) AS revenus, sum(autres) AS autres '
+               f' FROM clean_data.centre_cout_montant m {where_m} GROUP BY 1, 2'
+               ') m USING (perimetre_analytique, centre_cout) '
+               f'WHERE {where_c} ORDER BY c.perimetre_analytique, c.centre_cout')
+    return sql, params
+
+
+@finance_blueprint.route('/centres-cout', methods=['GET'])
+@jwt_required()
+def list_centres_cout():
+    page = max(int(request.args.get('page', 1)), 1)
+    page_size = min(max(int(request.args.get('page_size', 50)), 1), 500)
+    vue = _cc_vue()
+    sql, params = _cc_requete(vue)
+    rows = db.session.execute(
+        text(f'{sql} LIMIT :limit OFFSET :offset'),
+        {**params, 'limit': page_size, 'offset': (page - 1) * page_size}).mappings().all()
+    stats = db.session.execute(text(
+        'SELECT count(*) AS lignes, count(DISTINCT centre_cout) AS centres, '
+        'count(DISTINCT centre_cout) FILTER (WHERE centre_cout_ifs IS NOT NULL) AS centres_avec_ifs, '
+        'count(DISTINCT centre_cout_ifs) AS centres_ifs, sum(depenses) AS depenses, '
+        f'sum(revenus) AS revenus, sum(autres) AS autres, sum(solde) AS solde FROM ({sql}) q'),
+        params).mappings().one()
+    annees = [r[0] for r in db.session.execute(text(
+        'SELECT DISTINCT annee FROM clean_data.centre_cout_montant ORDER BY 1'))]
+    return jsonify({
+        'rows': [{k: _json(v) for k, v in r.items()} for r in rows],
+        'total': stats['lignes'],
+        'page': page,
+        'page_size': page_size,
+        'stats': {k: _json(v) for k, v in stats.items()},
+        'annees': annees,
+        'colonnes': [{'key': c, 'label': CC_LIBELLE[c], 'kind': _cc_kind(c)} for c in CC_COLONNES[vue]],
+        'sync': _read_status('centre_cout'),
+    })
+
+
+@finance_blueprint.route('/centres-cout/export.xlsx', methods=['GET'])
+@jwt_required()
+def export_centres_cout_excel():
+    """Classeur a deux onglets (centres, detail par periode), memes filtres que l'ecran."""
+    from openpyxl import Workbook
+
+    feuilles = []
+    for vue, titre in (('centres', 'Centres de coût'), ('periodes', 'Détail par période')):
+        sql, params = _cc_requete(vue)
+        feuilles.append((vue, titre, db.session.execute(text(sql), params).all()))
+    db.session.commit()  # liberer la transaction de lecture avant la generation
+    wb = Workbook()
+    for i, (vue, titre, rows) in enumerate(feuilles):
+        _feuille_tableau(wb.active if i == 0 else wb.create_sheet(), titre,
+                         [(c, CC_LIBELLE[c]) for c in CC_COLONNES[vue]], rows, set(CC_MESURES))
+    return _envoyer(wb, 'centres_cout')
+
+
+@finance_blueprint.route('/centres-cout/sync', methods=['GET'])
+@jwt_required()
+def get_cc_sync_status():
+    return jsonify(_read_status('centre_cout') or {'status': 'never'})
+
+
+@finance_blueprint.route('/centres-cout/sync', methods=['POST'])
+@jwt_required()
+def start_cc_sync():
+    return _start_sync('centre_cout', CC_SAP_TABLES, 'clean_data.centre_cout',
+                       lambda conn: conn.execute(text('SELECT clean_data.alimenter_centre_cout()')).scalar(),
+                       extraire=_sync_source() == 'sap')
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import {
     Store as FournisseurIcon,
     Timeline as HistoriqueIcon,
     Euro as FinanceIcon,
+    Hub as CentreCoutIcon,
     Inventory2 as ArticleIcon,
     Rule as ControleIcon,
 } from '@mui/icons-material';
@@ -45,6 +46,12 @@ const financeItems = [
     path: '/finance/historique-couts',
     icon: <HistoriqueIcon sx={{ fontSize: 48, color: '#3949ab' }} />,
     description: 'Réel, plan, budget annuel et engagements par projet SAP, année et période (RPSCO), synchronisables depuis SAP',
+  },
+  {
+    title: 'Centres de coût',
+    path: '/finance/centres-cout',
+    icon: <CentreCoutIcon sx={{ fontSize: 48, color: '#7b1fa2' }} />,
+    description: 'Centres de coût SAP et centre IFS correspondant, caractéristiques, dépenses et revenus réels par année et période (COSP), synchronisables depuis SAP',
   },
   {
     title: 'Fournisseurs',

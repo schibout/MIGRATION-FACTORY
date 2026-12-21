@@ -29,6 +29,7 @@ import FinanceImmobilisations from './pages/FinanceImmobilisations';
 import FinanceCommandesAchat from './pages/FinanceCommandesAchat';
 import FinanceComptes from './pages/FinanceComptes';
 import FinanceHistoriqueCouts from './pages/FinanceHistoriqueCouts';
+import FinanceCentresCout from './pages/FinanceCentresCout';
 import FinanceClients from './pages/FinanceClients';
 import FinanceClientFiche from './pages/FinanceClientFiche';
 import FinanceFournisseurs from './pages/FinanceFournisseurs';
@@ -261,6 +262,7 @@ function App() {
           <Route path="finance/commandes-achat" element={<FinanceCommandesAchat />} />
           <Route path="finance/comptes" element={<FinanceComptes />} />
           <Route path="finance/historique-couts" element={<FinanceHistoriqueCouts />} />
+          <Route path="finance/centres-cout" element={<FinanceCentresCout />} />
           <Route path="finance/fournisseurs" element={<FinanceFournisseurs />} />
           <Route path="finance/controles" element={<FinanceControles />} />
           <Route path="finance/controles/fournisseurs-manquants" element={<FournisseursManquants />} />
