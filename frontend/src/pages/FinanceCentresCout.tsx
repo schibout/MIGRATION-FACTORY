@@ -34,10 +34,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import api from '../services/api';
 
 // Même logique que FinanceHistoriqueCouts : liste paginée, export Excel, Calculer / Synchroniser SAP.
-// Source : clean_data.centre_cout (CSKS / CSKT + transco COST_CENTER) et centre_cout_montant (COSP), migration 154.
+// Source : clean_data.centre_cout (CSKS / CSKT + transco COST_CENTER), centre_cout_montant (COSP, migrations 154 et 156)
+// et centre_cout_nature (détail comptable centre x compte x année, migration 157).
 
 type Row = Record<string, string | number | boolean | null>;
-type Vue = 'centres' | 'periodes';
+type Vue = 'centres' | 'periodes' | 'natures';
 
 interface SyncStatus {
   status: 'never' | 'running' | 'completed' | 'failed';
@@ -76,6 +77,8 @@ const ONGLETS: { value: Vue; label: string; description: string }[] = [
     description: 'Une ligne par centre de coût SAP : caractéristiques, centre IFS correspondant, dépenses et revenus cumulés sur les années filtrées.' },
   { value: 'periodes', label: 'Détail par période',
     description: 'Une ligne par centre de coût, année et période (13 à 16 = périodes spéciales de clôture).' },
+  { value: 'natures', label: 'Détail comptable',
+    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO) et année, avec le libellé du compte, le type de nature, le compte PCG France, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). L'export Excel de cet onglet ne contient que ce détail ; filtrer par année l'accélère." },
 ];
 
 const euros = (v: number | null | undefined) =>
@@ -192,21 +195,23 @@ const FinanceCentresCout: React.FC = () => {
           Centres de coût
         </Typography>
         <Box sx={{ ml: 'auto', display: 'flex', gap: 1 }}>
-          <Tooltip title="Classeur Excel des lignes filtrées : onglet par centre de coût et onglet détail par période">
+          <Tooltip title={vue === 'natures'
+            ? 'Extraction comptable Excel des lignes filtrées : centre × compte × année, montants par période'
+            : 'Classeur Excel des lignes filtrées : onglet par centre de coût et onglet détail par période'}>
             <span>
               <Button variant="outlined" color="success" startIcon={<ExcelIcon />} onClick={handleExport} disabled={exporting || !data?.total}>
                 {exporting ? 'Export…' : 'Exporter Excel'}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Recalcule les centres de coût, la correspondance IFS et les montants depuis les tables déjà extraites (CSKS, CSKT, CSKB, COSP, transcodification COST_CENTER), sans appeler SAP">
+          <Tooltip title="Recalcule les centres de coût, la correspondance IFS, les montants et le détail comptable depuis les tables déjà extraites (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, COSP, transcodification COST_CENTER), sans appeler SAP">
             <span>
               <Button variant="outlined" startIcon={<RecalculIcon />} onClick={() => handleSync('mf')} disabled={running}>
                 Calculer
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
+          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB, CSKU, SKB1, SKAT et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
             <span>
               <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}
@@ -229,7 +234,8 @@ const FinanceCentresCout: React.FC = () => {
         devise du périmètre analytique, classés par type de nature SAP (CSKB) : dépenses = natures primaires de coûts,
         revenus = natures de produits (en positif), autres = natures secondaires ou non typées. Les produits sont en
         général imputés sur les segments de rentabilité et non sur les centres de coût : revenus souvent nuls. Les
-        imputations internes (COSS) ne sont pas incluses.
+        imputations internes (COSS) ne sont pas incluses. Détail comptable : compte = nature CO (pour les natures
+        primaires, c'est le compte général du plan PCOG), libellé CSKU, compte PCG France = compte alternatif SKB1.
       </Alert>
 
       {stats && (
@@ -267,7 +273,7 @@ const FinanceCentresCout: React.FC = () => {
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField
           size="small"
-          placeholder="Centre SAP ou IFS, libellé, responsable…"
+          placeholder={vue === 'natures' ? 'Centre, compte, libellé du compte, responsable…' : 'Centre SAP ou IFS, libellé, responsable…'}
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={(e) => {
@@ -326,7 +332,7 @@ const FinanceCentresCout: React.FC = () => {
             </TableHead>
             <TableBody>
               {data?.rows.map((r) => (
-                <TableRow key={`${r.perimetre_analytique}-${r.centre_cout}-${r.annee ?? ''}-${r.periode ?? ''}`} hover>
+                <TableRow key={`${r.perimetre_analytique}-${r.centre_cout}-${r.compte ?? ''}-${r.annee ?? ''}-${r.periode ?? ''}`} hover>
                   {colonnes.map((c) => (
                     <TableCell key={c.key} align={c.kind === 'montant' ? 'right' : 'left'} sx={{ whiteSpace: 'nowrap' }}>
                       {formatCell(r[c.key], c.kind)}

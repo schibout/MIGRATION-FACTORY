@@ -52,11 +52,14 @@ Articles (clean_data.article_perimetre : article_sap, SAP_NOUVEAU = crees apres 
   GET  /api/v1/finance/articles/destinations  segments type x destination, vues, fichiers
   GET  /api/v1/finance/articles/export.xlsx
   GET|POST /api/v1/finance/articles/sync      corps {source, date_arrete}
-Centres de cout (migration 154 : clean_data.centre_cout + centre_cout_montant) :
-  GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes ;
+Centres de cout (migrations 154, 156, 157 : clean_data.centre_cout, centre_cout_montant, centre_cout_nature) :
+  GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes | natures
+                                         (detail comptable centre x compte x annee) ;
                                          filtres search, annee_debut, annee_fin, ifs (avec|sans), actif
-  GET  /api/v1/finance/centres-cout/export.xlsx  onglets centres + detail par periode
-  GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, CSKB, COSP) ; {"source": "mf"} = Calculer
+  GET  /api/v1/finance/centres-cout/export.xlsx  onglets centres + detail par periode ;
+                                         vue=natures : onglet unique du detail comptable
+  GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, COSP) ;
+                                         {"source": "mf"} = Calculer
   POST /api/v1/finance/articles/import/suggest-mapping|validate-mapping|execute
                                          import du fichier valide, formats de l'import generique
 """
@@ -2618,7 +2621,8 @@ def executer_import_articles():
 # de la transco COST_CENTER) et clean_data.centre_cout_montant (COSP reel par periode).
 # ---------------------------------------------------------------------------
 
-CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'COSP']
+CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'CSKU', 'SKB1', 'SKAT', 'COSP']
+CC_PERIODES = [f'p{i:02d}' for i in range(1, 13)] + ['p13_16', 'total']
 CC_LIBELLE = {
     'perimetre_analytique': 'Périmètre analytique (KOKRS)',
     'centre_cout': 'Centre de coût SAP (KOSTL)',
@@ -2644,6 +2648,16 @@ CC_LIBELLE = {
     'revenus': 'Revenus (natures de produits)',
     'autres': 'Autres natures (secondaires ou non typées)',
     'solde': 'Solde (revenus − dépenses − autres)',
+    'compte': 'Compte / nature (KSTAR)',
+    'libelle_nature': 'Libellé du compte (CSKU)',
+    'type_nature': 'Type de nature (KATYP)',
+    'type_nature_libelle': 'Libellé du type de nature',
+    'classe': 'Classe (dépense / revenu / autre)',
+    'compte_pcg_fr': 'Compte PCG France (SKB1-ALTKT)',
+    'libelle_pcg_fr': 'Libellé PCG France (SKAT)',
+    **{f'p{i:02d}': f'P{i:02d}' for i in range(1, 13)},
+    'p13_16': 'P13-16 (périodes spéciales)',
+    'total': 'Total année (débit + / crédit −)',
 }
 CC_MESURES = ['depenses', 'revenus', 'autres', 'solde']
 CC_COLONNES = {
@@ -2652,15 +2666,23 @@ CC_COLONNES = {
                 'centre_profit', 'devise', 'valide_du', 'valide_au', 'actif', 'bloque_reel'] + CC_MESURES,
     'periodes': ['perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
                  'annee', 'periode'] + CC_MESURES,
+    # Extraction comptable : une ligne par centre x compte x annee, signe SAP
+    'natures': ['societe', 'perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
+                'responsable', 'centre_profit', 'compte', 'libelle_nature', 'type_nature',
+                'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr', 'devise',
+                'annee'] + CC_PERIODES,
 }
+CC_COLS_NATURE = {'compte', 'libelle_nature', 'type_nature', 'type_nature_libelle', 'classe',
+                  'compte_pcg_fr', 'libelle_pcg_fr', 'annee'} | set(CC_PERIODES)
 
 
 def _cc_vue():
-    return 'periodes' if request.args.get('vue') == 'periodes' else 'centres'
+    vue = request.args.get('vue')
+    return vue if vue in ('periodes', 'natures') else 'centres'
 
 
 def _cc_kind(col):
-    if col in CC_MESURES:
+    if col in CC_MESURES or col in CC_PERIODES:
         return 'montant'
     if col in ('actif', 'bloque_reel'):
         return 'bool'
@@ -2674,7 +2696,9 @@ def _cc_requete(vue):
     search = (request.args.get('search') or '').strip()
     if search:
         centre.append('(c.centre_cout ILIKE :s OR c.libelle ILIKE :s OR c.description ILIKE :s '
-                      'OR c.centre_cout_ifs ILIKE :s OR c.libelle_ifs ILIKE :s OR c.responsable ILIKE :s)')
+                      'OR c.centre_cout_ifs ILIKE :s OR c.libelle_ifs ILIKE :s OR c.responsable ILIKE :s'
+                      + (' OR m.compte ILIKE :s OR m.libelle_nature ILIKE :s OR m.compte_pcg_fr ILIKE :s'
+                         if vue == 'natures' else '') + ')')
         params['s'] = f'%{search}%'
     ifs = request.args.get('ifs')
     if ifs in ('avec', 'sans'):
@@ -2688,6 +2712,12 @@ def _cc_requete(vue):
             montant.append(f'm.annee {op} :{borne}')
             params[borne] = int(v)
     mesures = 'm.depenses, m.revenus, m.autres, m.revenus - m.depenses - m.autres AS solde'
+    if vue == 'natures':
+        cols = ', '.join(('m.' if c in CC_COLS_NATURE else 'c.') + c for c in CC_COLONNES[vue])
+        where = ' AND '.join(centre + montant) or 'TRUE'
+        return (f'SELECT {cols} FROM clean_data.centre_cout_nature m '
+                'JOIN clean_data.centre_cout c USING (perimetre_analytique, centre_cout) '
+                f'WHERE {where} ORDER BY c.perimetre_analytique, c.centre_cout, m.compte, m.annee'), params
     cols = ', '.join(('m.' if c in ('annee', 'periode') else 'c.') + c
                      for c in CC_COLONNES[vue] if c not in CC_MESURES)
 
@@ -2721,11 +2751,16 @@ def list_centres_cout():
     rows = db.session.execute(
         text(f'{sql} LIMIT :limit OFFSET :offset'),
         {**params, 'limit': page_size, 'offset': (page - 1) * page_size}).mappings().all()
+    if vue == 'natures':   # memes indicateurs, deduits de la classe (revenus en positif)
+        mesures = ("sum(total) FILTER (WHERE classe = 'Dépense') AS depenses, "
+                   "-sum(total) FILTER (WHERE classe = 'Revenu') AS revenus, "
+                   "sum(total) FILTER (WHERE classe = 'Autre') AS autres, -sum(total) AS solde")
+    else:
+        mesures = 'sum(depenses) AS depenses, sum(revenus) AS revenus, sum(autres) AS autres, sum(solde) AS solde'
     stats = db.session.execute(text(
         'SELECT count(*) AS lignes, count(DISTINCT centre_cout) AS centres, '
         'count(DISTINCT centre_cout) FILTER (WHERE centre_cout_ifs IS NOT NULL) AS centres_avec_ifs, '
-        'count(DISTINCT centre_cout_ifs) AS centres_ifs, sum(depenses) AS depenses, '
-        f'sum(revenus) AS revenus, sum(autres) AS autres, sum(solde) AS solde FROM ({sql}) q'),
+        f'count(DISTINCT centre_cout_ifs) AS centres_ifs, {mesures} FROM ({sql}) q'),
         params).mappings().one()
     annees = [r[0] for r in db.session.execute(text(
         'SELECT DISTINCT annee FROM clean_data.centre_cout_montant ORDER BY 1'))]
@@ -2744,19 +2779,22 @@ def list_centres_cout():
 @finance_blueprint.route('/centres-cout/export.xlsx', methods=['GET'])
 @jwt_required()
 def export_centres_cout_excel():
-    """Classeur a deux onglets (centres, detail par periode), memes filtres que l'ecran."""
+    """Classeur a deux onglets (centres, detail par periode), memes filtres que l'ecran ;
+    vue=natures : onglet unique du detail comptable (centre x compte x annee)."""
     from openpyxl import Workbook
 
     feuilles = []
-    for vue, titre in (('centres', 'Centres de coût'), ('periodes', 'Détail par période')):
+    onglets = ((('natures', 'Détail comptable'),) if _cc_vue() == 'natures'
+               else (('centres', 'Centres de coût'), ('periodes', 'Détail par période')))
+    for vue, titre in onglets:
         sql, params = _cc_requete(vue)
         feuilles.append((vue, titre, db.session.execute(text(sql), params).all()))
     db.session.commit()  # liberer la transaction de lecture avant la generation
     wb = Workbook()
     for i, (vue, titre, rows) in enumerate(feuilles):
         _feuille_tableau(wb.active if i == 0 else wb.create_sheet(), titre,
-                         [(c, CC_LIBELLE[c]) for c in CC_COLONNES[vue]], rows, set(CC_MESURES))
-    return _envoyer(wb, 'centres_cout')
+                         [(c, CC_LIBELLE[c]) for c in CC_COLONNES[vue]], rows, set(CC_MESURES + CC_PERIODES))
+    return _envoyer(wb, 'centres_cout_comptable' if _cc_vue() == 'natures' else 'centres_cout')
 
 
 @finance_blueprint.route('/centres-cout/sync', methods=['GET'])
@@ -2768,9 +2806,14 @@ def get_cc_sync_status():
 @finance_blueprint.route('/centres-cout/sync', methods=['POST'])
 @jwt_required()
 def start_cc_sync():
-    return _start_sync('centre_cout', CC_SAP_TABLES, 'clean_data.centre_cout',
-                       lambda conn: conn.execute(text('SELECT clean_data.alimenter_centre_cout()')).scalar(),
+    return _start_sync('centre_cout', CC_SAP_TABLES, 'clean_data.centre_cout', _cc_charger,
                        extraire=_sync_source() == 'sap')
+
+
+def _cc_charger(conn):
+    n = conn.execute(text('SELECT clean_data.alimenter_centre_cout()')).scalar()
+    conn.execute(text('SELECT clean_data.alimenter_centre_cout_nature()'))  # migration 157
+    return n
 
 
 # ---------------------------------------------------------------------------
