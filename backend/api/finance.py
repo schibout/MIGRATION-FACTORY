@@ -56,7 +56,7 @@ Centres de cout (migration 154 : clean_data.centre_cout + centre_cout_montant) :
   GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes ;
                                          filtres search, annee_debut, annee_fin, ifs (avec|sans), actif
   GET  /api/v1/finance/centres-cout/export.xlsx  onglets centres + detail par periode
-  GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, COSP) ; {"source": "mf"} = Calculer
+  GET|POST /api/v1/finance/centres-cout/sync     (CSKS, CSKT, CSKB, COSP) ; {"source": "mf"} = Calculer
   POST /api/v1/finance/articles/import/suggest-mapping|validate-mapping|execute
                                          import du fichier valide, formats de l'import generique
 """
@@ -2618,7 +2618,7 @@ def executer_import_articles():
 # de la transco COST_CENTER) et clean_data.centre_cout_montant (COSP reel par periode).
 # ---------------------------------------------------------------------------
 
-CC_SAP_TABLES = ['CSKS', 'CSKT', 'COSP']
+CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'COSP']
 CC_LIBELLE = {
     'perimetre_analytique': 'Périmètre analytique (KOKRS)',
     'centre_cout': 'Centre de coût SAP (KOSTL)',
@@ -2640,9 +2640,9 @@ CC_LIBELLE = {
     'bloque_reel': 'Bloqué coûts réels (BKZKP)',
     'annee': 'Année',
     'periode': 'Période',
-    'depenses': 'Dépenses (natures 6)',
-    'revenus': 'Revenus (natures 7)',
-    'autres': 'Autres natures',
+    'depenses': 'Dépenses (natures primaires de coûts)',
+    'revenus': 'Revenus (natures de produits)',
+    'autres': 'Autres natures (secondaires ou non typées)',
     'solde': 'Solde (revenus − dépenses − autres)',
 }
 CC_MESURES = ['depenses', 'revenus', 'autres', 'solde']

@@ -199,14 +199,14 @@ const FinanceCentresCout: React.FC = () => {
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Recalcule les centres de coût, la correspondance IFS et les montants depuis les tables déjà extraites (CSKS, CSKT, COSP, transcodification COST_CENTER), sans appeler SAP">
+          <Tooltip title="Recalcule les centres de coût, la correspondance IFS et les montants depuis les tables déjà extraites (CSKS, CSKT, CSKB, COSP, transcodification COST_CENTER), sans appeler SAP">
             <span>
               <Button variant="outlined" startIcon={<RecalculIcon />} onClick={() => handleSync('mf')} disabled={running}>
                 Calculer
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Ré-extrait de SAP CSKS, CSKT et COSP (cumuls CO de tous les objets : extraction longue) puis recalcule">
+          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
             <span>
               <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}
@@ -226,8 +226,10 @@ const FinanceCentresCout: React.FC = () => {
       <Alert severity="info" sx={{ mb: 2 }}>
         Centres de coût SAP = CSKS / CSKT (validité la plus récente). Centre IFS = transcodification COST_CENTER
         (Paramétrage &gt; Transcodification). Montants = cumuls CO réels COSP (valeur 04, version 000, ledger 00), en
-        devise du périmètre analytique : dépenses = natures comptables commençant par 6, revenus = natures 7 (en
-        positif), autres = les autres natures. Les imputations internes (COSS) ne sont pas incluses.
+        devise du périmètre analytique, classés par type de nature SAP (CSKB) : dépenses = natures primaires de coûts,
+        revenus = natures de produits (en positif), autres = natures secondaires ou non typées. Les produits sont en
+        général imputés sur les segments de rentabilité et non sur les centres de coût : revenus souvent nuls. Les
+        imputations internes (COSS) ne sont pas incluses.
       </Alert>
 
       {stats && (
