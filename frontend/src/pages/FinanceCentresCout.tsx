@@ -82,7 +82,7 @@ const ONGLETS: { value: Vue; label: string; description: string }[] = [
   { value: 'periodes', label: 'Détail par période',
     description: 'Une ligne par centre de coût, année et période (13 à 16 = périodes spéciales de clôture).' },
   { value: 'natures', label: 'Détail comptable',
-    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO), année, catégorie d'écriture (COIN = écriture de la comptabilité générale, RKU1 = report manuel CO) et sens débit / crédit, avec le libellé du compte, le type de nature, le compte PCG France, la rubrique de coûts IFS, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). La rubrique vient de Paramétrage > Transcodification (catégorie COST_BUCKET) : les propositions automatiques sont « à valider » tant qu'elles n'y ont pas été modifiées. L'export Excel de cet onglet contient ce détail et un onglet de correspondance des comptes ; filtrer par année l'accélère." },
+    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO), année, catégorie d'écriture (COIN = écriture de la comptabilité générale, RKU1 = report manuel CO) et sens débit / crédit, avec l'exercice (STJN : juillet → juin depuis 2015, d'où les colonnes Juillet (P01) à Juin (P12) ; APSJ et STJN avant 2015 : janvier → décembre), le libellé du compte, le type de nature, le compte PCG France, la rubrique de coûts IFS, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). La rubrique vient de Paramétrage > Transcodification (catégorie COST_BUCKET) : les propositions automatiques sont « à valider » tant qu'elles n'y ont pas été modifiées. L'export Excel de cet onglet contient ce détail et un onglet de correspondance des comptes ; filtrer par année l'accélère." },
 ];
 
 const euros = (v: number | null | undefined) =>
@@ -218,14 +218,14 @@ const FinanceCentresCout: React.FC = () => {
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Recalcule les centres de coût, la correspondance IFS, les montants et le détail comptable depuis les tables déjà extraites (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT, COSP, transcodification COST_CENTER), sans appeler SAP">
+          <Tooltip title="Recalcule les centres de coût, la correspondance IFS, les montants et le détail comptable depuis les tables déjà extraites (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT, T009, T009B, COSP, transcodification COST_CENTER), sans appeler SAP">
             <span>
               <Button variant="outlined" startIcon={<RecalculIcon />} onClick={() => handleSync('mf')} disabled={running}>
                 Calculer
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
+          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT, T009, T009B et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
             <span>
               <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}

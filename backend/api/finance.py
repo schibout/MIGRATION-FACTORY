@@ -2622,7 +2622,7 @@ def executer_import_articles():
 # de la transco COST_CENTER) et clean_data.centre_cout_montant (COSP reel par periode).
 # ---------------------------------------------------------------------------
 
-CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'CSKU', 'SKB1', 'SKAT', 'TKT05', 'TGSBT', 'COSP']
+CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'CSKU', 'SKB1', 'SKAT', 'TKT05', 'TGSBT', 'T009', 'T009B', 'COSP']
 CC_PERIODES = [f'p{i:02d}' for i in range(1, 13)] + ['p13_16', 'total']
 CC_LIBELLE = {
     'perimetre_analytique': 'Périmètre analytique (KOKRS)',
@@ -2670,10 +2670,12 @@ CC_LIBELLE = {
     'statut_rubrique': 'Statut rubrique',
     'nb_centres': 'Nombre de centres',
     'annees': 'Années',
-    # Exercice = annee civile (variante K2 pour AMT et APSJ, Z2 pour STJN) : periode N = mois N
+    # Mois de STJN depuis 2015 (variante Z2 : exercice juillet N-1 -> juin N), l'essentiel des donnees.
+    # APSJ (K2) et STJN jusqu'en 2014 sont en annee civile : la colonne exercice donne les mois reels.
     **{f'p{i:02d}': f'{m} (P{i:02d})' for i, m in enumerate(
-        ('Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août',
-         'Septembre', 'Octobre', 'Novembre', 'Décembre'), 1)},
+        ('Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février',
+         'Mars', 'Avril', 'Mai', 'Juin'), 1)},
+    'exercice': 'Exercice (premier → dernier mois)',
     'p13_16': 'Écritures de clôture (P13-16)',
     'total': 'Total année (débit + / crédit −)',
 }
@@ -2690,11 +2692,12 @@ CC_COLONNES = {
                 'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr',
                 'categorie_ecriture', 'categorie_ecriture_libelle', 'sens'] + [
                 'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
-                'cout_fixe', 'statut_rubrique', 'devise', 'annee'] + CC_PERIODES,
+                'cout_fixe', 'statut_rubrique', 'devise', 'annee', 'exercice'] + CC_PERIODES,
 }
 # Rubrique IFS : transco COST_BUCKET (compte -> rubrique) + referentiel public.ifs_rubrique_cout
 # (migration 158), jointe a la lecture pour refleter tout de suite les corrections des comptables.
 CC_RUBRIQUE = {
+    'exercice': "COALESCE(ex.exercice, '01/' || m.annee || ' → 12/' || m.annee)",
     'rubrique_ifs': 'r.target_value',
     'libelle_rubrique': 'ru.description',
     'type_rubrique': 'ru.type_cout',
@@ -2709,7 +2712,14 @@ CC_JOIN_RUBRIQUE = (
     'LEFT JOIN public."TranscodificationTable" r ON r.category = \'COST_BUCKET\' AND r.is_active '
     'AND r.source_value = m.compte '
     'LEFT JOIN LATERAL (SELECT * FROM public.ifs_rubrique_cout x WHERE x.code = r.target_value '
-    "ORDER BY x.site = 'SJ' DESC, x.site <> '' DESC LIMIT 1) ru ON true ")
+    "ORDER BY x.site = 'SJ' DESC, x.site <> '' DESC LIMIT 1) ru ON true "
+    # Exercice de la societe (T001-PERIV) : mois couverts d'apres T009B ; sans T009B (variante
+    # en annee civile, K2), repli janvier -> decembre dans CC_RUBRIQUE['exercice'].
+    'LEFT JOIN (SELECT t.bukrs, b.bdatj::int + trim(b.reljr)::int AS annee, '
+    "to_char(min(make_date(b.bdatj::int, b.bumon::int, 1)), 'MM/YYYY') || ' → ' || "
+    "to_char(max(make_date(b.bdatj::int, b.bumon::int, 1)), 'MM/YYYY') AS exercice "
+    'FROM raw_data.t009b b JOIN raw_data.t001 t ON t.periv = b.periv GROUP BY 1, 2) ex '
+    'ON ex.bukrs = c.societe AND ex.annee = m.annee ')
 CC_CORRESPONDANCE = ['compte', 'libelle_nature', 'type_nature', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr',
                      'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
                      'cout_fixe', 'statut_rubrique', 'nb_centres', 'annees', 'total']
