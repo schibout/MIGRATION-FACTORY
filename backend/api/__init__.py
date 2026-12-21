@@ -3,6 +3,7 @@ from flask import Blueprint
 # Import standard auth blueprint
 from .auth import auth_blueprint
 from .extraction import extraction_blueprint
+from .grosses_tables import grosses_tables_blueprint
 from .data import data_blueprint
 from .sap_views import sap_views_blueprint
 from .ifs_tables import ifs_tables_blueprint
@@ -71,6 +72,7 @@ def register_blueprints(app):
     app.register_blueprint(auth_blueprint, url_prefix=f'{API_PREFIX}/auth')
     
     app.register_blueprint(extraction_blueprint, url_prefix=f'{API_PREFIX}/extraction')
+    app.register_blueprint(grosses_tables_blueprint, url_prefix=f'{API_PREFIX}/extraction/grosses-tables')
     app.register_blueprint(data_blueprint, url_prefix=f'{API_PREFIX}/data')
     app.register_blueprint(sap_views_blueprint, url_prefix=f'{API_PREFIX}/data')
     app.register_blueprint(ifs_tables_blueprint, url_prefix=f'{API_PREFIX}/data')

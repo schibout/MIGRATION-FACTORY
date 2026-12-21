@@ -30,6 +30,7 @@ BACKEND_TESTS = {
     "backend/services/etl_journal.py": "test_dashboard_synthese.py",
     "backend/services/dashboard_synthese.py": "test_dashboard_synthese.py",
     "backend/api/dashboard.py": "test_dashboard_synthese.py",
+    "backend/api/grosses_tables.py": "test_grosses_tables.py",
 }
 
 FINANCE = "backend/api/finance.py"

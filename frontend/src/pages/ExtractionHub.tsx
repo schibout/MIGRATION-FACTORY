@@ -5,6 +5,7 @@ import {
   CloudDownload as DataIcon,
   DataObject as MetaIcon,
   Notes as TextesIcon,
+  Storage as GrosseTableIcon,
 } from '@mui/icons-material';
 
 interface HubItem {
@@ -36,6 +37,12 @@ const ExtractionHub: React.FC = () => {
       path: '/extraction/textes',
       icon: <TextesIcon sx={{ fontSize: 44, color: '#4caf50' }} />,
       description: "Lire le contenu des textes longs (STXH/STXL : texte de commande article, fiche-info d'achat…) via RFC_READ_TEXT, illisibles par l'extraction de tables.",
+    },
+    {
+      title: 'Grosses tables',
+      path: '/extraction/grosses-tables',
+      icon: <GrosseTableIcon sx={{ fontSize: 44, color: '#6a1b9a' }} />,
+      description: "Extraire les tables volumineuses (COSP, EKKO, EKPO, EKBE…) en tranches parallèles, jusqu'à 16 connexions SAP, et choisir les champs extraits.",
     },
   ];
 
