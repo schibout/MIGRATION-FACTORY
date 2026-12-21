@@ -118,6 +118,12 @@ UPDATE clean_data.customer_info_address
        address = replace(address, 'Juign#', 'Juigné')
  WHERE customer_id = '700220' AND address_id = '01';
 
+-- Nom de toutes les adresses = nom du client (nom 1) ; aussi dans
+-- sp_insert_customer_info_address_from_phl pour les prochains runs
+UPDATE clean_data.customer_info_address a SET name = left(ci.name, 100)
+  FROM clean_data.customer_info ci
+ WHERE ci.customer_id = a.customer_id AND a.name IS DISTINCT FROM left(ci.name, 100);
+
 -- ---------------------------------------------------------------------
 -- 4. Moyens de communication
 -- ---------------------------------------------------------------------
@@ -230,6 +236,13 @@ BEGIN
           FROM clean_data.customer_info_address) a
      WHERE length(address_id) <= 2 AND address_id <> attendu;
     IF v IS NOT NULL THEN RAISE EXCEPTION 'Numerotation des adresses hors regle : %', v; END IF;
+
+    -- 01 = adresse de facturation / document (INVOICE) par defaut de chaque client
+    SELECT string_agg(ci.customer_id, ',') INTO v FROM clean_data.customer_info ci
+     WHERE NOT EXISTS (SELECT 1 FROM clean_data.customer_info_address_type t
+                        WHERE t.customer_id = ci.customer_id AND t.address_id = '01'
+                          AND t.address_type_code_db = 'INVOICE' AND upper(t.def_address) = 'TRUE');
+    IF v IS NOT NULL THEN RAISE EXCEPTION 'Client sans 01 en facturation par defaut : %', v; END IF;
 END $$;
 
 COMMIT;

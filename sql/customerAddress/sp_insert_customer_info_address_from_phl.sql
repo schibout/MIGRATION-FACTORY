@@ -5,7 +5,8 @@
 --
 -- Perimetre : seuls les clients ayant des adresses PHL sont remplaces
 -- (DELETE puis INSERT) ; les autres clients gardent leurs adresses actuelles.
--- Relancable.
+-- Nom de l'adresse = nom du client (customer_info.name, nom 1), pas le nom PHL
+-- du site (decision 2026-12-22). Relancable.
 -- =====================================================
 
 CREATE OR REPLACE PROCEDURE clean_data.sp_insert_customer_info_address_from_phl()
@@ -30,7 +31,8 @@ BEGIN
     SELECT
         v.customer_id,
         v.address_id,
-        LEFT(COALESCE(v.nom, ci.name), 100),
+        -- Nom = nom du client (nom 1) sur toutes les adresses (decision Samir 2026-12-22)
+        LEFT(COALESCE(ci.name, v.nom), 100),
         CONCAT_WS(' ', v.adresse, v.adresse_suite, v.code_postal, v.ville),
         public.get_default_value('clean_data.customer_info_address', 'ean_location'),
         COALESCE(public.get_default_value('clean_data.customer_info_address', 'valid_from')::date,
