@@ -4,6 +4,7 @@ import {
     Search as SearchIcon,
     Sync as SyncIcon,
     Hub as CentreCoutIcon,
+    FilterAlt as FilterAltIcon,
 } from '@mui/icons-material';
 import {
     Alert,
@@ -30,7 +31,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../services/api';
 
 // Même logique que FinanceHistoriqueCouts : liste paginée, export Excel, Calculer / Synchroniser SAP.
@@ -39,6 +40,9 @@ import api from '../services/api';
 
 type Row = Record<string, string | number | boolean | null>;
 type Vue = 'centres' | 'periodes' | 'natures';
+interface Filtres { search: string; annee_debut: string; annee_fin: string; ifs: string; actif: string }
+const FILTRES_VIDES: Filtres = { search: '', annee_debut: '', annee_fin: '', ifs: '', actif: '' };
+const estVide = (f: Filtres) => JSON.stringify(f) === JSON.stringify(FILTRES_VIDES);
 
 interface SyncStatus {
   status: 'never' | 'running' | 'completed' | 'failed';
@@ -101,33 +105,43 @@ const FinanceCentresCout: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
-  const [search, setSearch] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const [anneeDebut, setAnneeDebut] = useState('');
-  const [anneeFin, setAnneeFin] = useState('');
-  const [ifs, setIfs] = useState('');
-  const [actif, setActif] = useState('');
+  // Filtres saisis (brouillon) et filtres appliqués : la liste ne se recharge qu'au clic sur Filtrer
+  // (ou Entrée), pour ne pas lancer une requête longue à chaque choix.
+  const [saisie, setSaisie] = useState<Filtres>(FILTRES_VIDES);
+  const [appliques, setAppliques] = useState<Filtres>(FILTRES_VIDES);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const filtres = { vue, search, annee_debut: anneeDebut, annee_fin: anneeFin, ifs, actif };
+  const filtres = { vue, ...appliques };
+  const modifie = JSON.stringify(saisie) !== JSON.stringify(appliques);
+  const requete = useRef(0);   // seule la réponse de la dernière requête est affichée
+
+  const appliquer = (f: Filtres = saisie) => {
+    setPage(0);
+    setSaisie(f);
+    setAppliques(f);
+  };
+  const changer = (champ: keyof Filtres, valeur: string) => setSaisie((f) => ({ ...f, [champ]: valeur }));
 
   const load = useCallback(async () => {
+    const n = ++requete.current;
     try {
       setLoading(true);
       setError(null);
       const res = await api.get<ListResponse>('/finance/centres-cout', {
-        params: { vue, search, annee_debut: anneeDebut, annee_fin: anneeFin, ifs, actif, page: page + 1, page_size: pageSize },
+        params: { vue, ...appliques, page: page + 1, page_size: pageSize },
       });
+      if (n !== requete.current) return;
       setData(res.data);
       setSync(res.data.sync);
     } catch (err) {
+      if (n !== requete.current) return;
       console.error('Erreur chargement centres de coût:', err);
       setError('Erreur lors du chargement des centres de coût');
     } finally {
-      setLoading(false);
+      if (n === requete.current) setLoading(false);
     }
-  }, [vue, page, pageSize, search, anneeDebut, anneeFin, ifs, actif]);
+  }, [vue, page, pageSize, appliques]);
 
   useEffect(() => {
     load();
@@ -274,34 +288,31 @@ const FinanceCentresCout: React.FC = () => {
         <TextField
           size="small"
           placeholder={vue === 'natures' ? 'Centre, compte, libellé du compte, rubrique IFS, responsable…' : 'Centre SAP ou IFS, libellé, responsable…'}
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
+          value={saisie.search}
+          onChange={(e) => changer('search', e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              setPage(0);
-              setSearch(searchInput);
-            }
+            if (e.key === 'Enter') appliquer();
           }}
           sx={{ minWidth: 340 }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
         />
         <FormControl size="small" sx={{ minWidth: 130 }}>
           <InputLabel>Année de</InputLabel>
-          <Select label="Année de" value={anneeDebut} onChange={(e) => { setPage(0); setAnneeDebut(e.target.value); }}>
+          <Select label="Année de" value={saisie.annee_debut} onChange={(e) => changer('annee_debut', e.target.value)}>
             <MenuItem value="">Toutes</MenuItem>
             {annees.map((a) => <MenuItem key={a} value={String(a)}>{a}</MenuItem>)}
           </Select>
         </FormControl>
         <FormControl size="small" sx={{ minWidth: 130 }}>
           <InputLabel>Année à</InputLabel>
-          <Select label="Année à" value={anneeFin} onChange={(e) => { setPage(0); setAnneeFin(e.target.value); }}>
+          <Select label="Année à" value={saisie.annee_fin} onChange={(e) => changer('annee_fin', e.target.value)}>
             <MenuItem value="">Toutes</MenuItem>
             {annees.map((a) => <MenuItem key={a} value={String(a)}>{a}</MenuItem>)}
           </Select>
         </FormControl>
         <FormControl size="small" sx={{ minWidth: 160 }}>
           <InputLabel>Centre IFS</InputLabel>
-          <Select label="Centre IFS" value={ifs} onChange={(e) => { setPage(0); setIfs(e.target.value); }}>
+          <Select label="Centre IFS" value={saisie.ifs} onChange={(e) => changer('ifs', e.target.value)}>
             <MenuItem value="">Tous</MenuItem>
             <MenuItem value="avec">Avec centre IFS</MenuItem>
             <MenuItem value="sans">Sans centre IFS</MenuItem>
@@ -309,12 +320,21 @@ const FinanceCentresCout: React.FC = () => {
         </FormControl>
         <FormControl size="small" sx={{ minWidth: 130 }}>
           <InputLabel>Validité</InputLabel>
-          <Select label="Validité" value={actif} onChange={(e) => { setPage(0); setActif(e.target.value); }}>
+          <Select label="Validité" value={saisie.actif} onChange={(e) => changer('actif', e.target.value)}>
             <MenuItem value="">Tous</MenuItem>
             <MenuItem value="oui">Actifs</MenuItem>
             <MenuItem value="non">Expirés</MenuItem>
           </Select>
         </FormControl>
+        <Button variant={modifie ? 'contained' : 'outlined'} startIcon={<FilterAltIcon />} onClick={() => appliquer()}
+          disabled={loading && !modifie}>
+          Filtrer
+        </Button>
+        <Button color="inherit" onClick={() => appliquer(FILTRES_VIDES)}
+          disabled={estVide(saisie) && estVide(appliques)}>
+          Réinitialiser
+        </Button>
+        {modifie && <Typography variant="caption" color="warning.main">Filtres modifiés : cliquer sur Filtrer pour les appliquer</Typography>}
       </Box>
 
       <Paper>

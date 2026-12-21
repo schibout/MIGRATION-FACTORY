@@ -2670,8 +2670,11 @@ CC_LIBELLE = {
     'statut_rubrique': 'Statut rubrique',
     'nb_centres': 'Nombre de centres',
     'annees': 'Années',
-    **{f'p{i:02d}': f'P{i:02d}' for i in range(1, 13)},
-    'p13_16': 'P13-16 (périodes spéciales)',
+    # Exercice = annee civile (variante K2 pour AMT et APSJ, Z2 pour STJN) : periode N = mois N
+    **{f'p{i:02d}': f'{m} (P{i:02d})' for i, m in enumerate(
+        ('Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août',
+         'Septembre', 'Octobre', 'Novembre', 'Décembre'), 1)},
+    'p13_16': 'Écritures de clôture (P13-16)',
     'total': 'Total année (débit + / crédit −)',
 }
 CC_MESURES = ['depenses', 'revenus', 'autres', 'solde']
@@ -2752,11 +2755,14 @@ def _cc_requete(vue):
     actif = request.args.get('actif')
     if actif in ('oui', 'non'):
         centre.append('c.actif' if actif == 'oui' else 'NOT c.actif')
-    for borne, op in (('annee_debut', '>='), ('annee_fin', '<=')):
-        v = request.args.get(borne) or ''
-        if v.isdigit():
+    bornes = [int(v) if v.isdigit() else None
+              for v in ((request.args.get(b) or '').strip() for b in ('annee_debut', 'annee_fin'))]
+    if None not in bornes and bornes[0] > bornes[1]:   # bornes saisies a l'envers
+        bornes.reverse()
+    for (borne, op), v in zip((('annee_debut', '>='), ('annee_fin', '<=')), bornes):
+        if v is not None:
             montant.append(f'm.annee {op} :{borne}')
-            params[borne] = int(v)
+            params[borne] = v
     mesures = 'm.depenses, m.revenus, m.autres, m.revenus - m.depenses - m.autres AS solde'
     if vue == 'natures':
         cols = ', '.join(f'{CC_RUBRIQUE[c]} AS {c}' if c in CC_RUBRIQUE
@@ -2781,7 +2787,8 @@ def _cc_requete(vue):
         sql = (f'SELECT {cols}, COALESCE(m.depenses, 0) AS depenses, COALESCE(m.revenus, 0) AS revenus, '
                'COALESCE(m.autres, 0) AS autres, '
                'COALESCE(m.revenus - m.depenses - m.autres, 0) AS solde '
-               'FROM clean_data.centre_cout c LEFT JOIN ('
+               # filtre d'annees : seuls les centres mouvementes sur la periode
+               f"FROM clean_data.centre_cout c {'JOIN' if montant else 'LEFT JOIN'} ("
                ' SELECT perimetre_analytique, centre_cout, sum(depenses) AS depenses, '
                ' sum(revenus) AS revenus, sum(autres) AS autres '
                f' FROM clean_data.centre_cout_montant m {where_m} GROUP BY 1, 2'
