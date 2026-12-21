@@ -204,14 +204,14 @@ const FinanceCentresCout: React.FC = () => {
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Recalcule les centres de coût, la correspondance IFS, les montants et le détail comptable depuis les tables déjà extraites (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, COSP, transcodification COST_CENTER), sans appeler SAP">
+          <Tooltip title="Recalcule les centres de coût, la correspondance IFS, les montants et le détail comptable depuis les tables déjà extraites (CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT, COSP, transcodification COST_CENTER), sans appeler SAP">
             <span>
               <Button variant="outlined" startIcon={<RecalculIcon />} onClick={() => handleSync('mf')} disabled={running}>
                 Calculer
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB, CSKU, SKB1, SKAT et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
+          <Tooltip title="Ré-extrait de SAP CSKS, CSKT, CSKB, CSKU, SKB1, SKAT, TKT05, TGSBT et COSP puis recalcule. Pour COSP, Extraction > Grosses tables est bien plus rapide (tranches parallèles)">
             <span>
               <Button variant="contained" startIcon={<SyncIcon />} onClick={() => handleSync('sap')} disabled={running}>
                 {running ? 'Synchronisation…' : 'Synchroniser SAP'}

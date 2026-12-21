@@ -2622,7 +2622,7 @@ def executer_import_articles():
 # de la transco COST_CENTER) et clean_data.centre_cout_montant (COSP reel par periode).
 # ---------------------------------------------------------------------------
 
-CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'CSKU', 'SKB1', 'SKAT', 'COSP']
+CC_SAP_TABLES = ['CSKS', 'CSKT', 'CSKB', 'CSKU', 'SKB1', 'SKAT', 'TKT05', 'TGSBT', 'COSP']
 CC_PERIODES = [f'p{i:02d}' for i in range(1, 13)] + ['p13_16', 'total']
 CC_LIBELLE = {
     'perimetre_analytique': 'Périmètre analytique (KOKRS)',
@@ -2633,10 +2633,12 @@ CC_LIBELLE = {
     'libelle_ifs': 'Libellé IFS (transcodification)',
     'societe': 'Société (BUKRS)',
     'categorie': 'Catégorie (KOSAR)',
+    'categorie_libelle': 'Libellé de la catégorie (TKT05)',
     'responsable': 'Responsable (VERAK)',
     'service': 'Service (ABTEI)',
     'division': 'Division (WERKS)',
     'secteur': "Domaine d'activité (GSBER)",
+    'secteur_libelle': "Libellé du domaine d'activité (TGSBT)",
     'centre_profit': 'Centre de profit (PRCTR)',
     'devise': 'Devise (WAERS)',
     'valide_du': 'Date de début de validité du centre de coût (DATAB)',
@@ -2675,7 +2677,7 @@ CC_LIBELLE = {
 CC_MESURES = ['depenses', 'revenus', 'autres', 'solde']
 CC_COLONNES = {
     'centres': ['perimetre_analytique', 'centre_cout', 'libelle', 'description', 'centre_cout_ifs',
-                'libelle_ifs', 'societe', 'categorie', 'responsable', 'service', 'division', 'secteur',
+                'libelle_ifs', 'societe', 'categorie', 'categorie_libelle', 'responsable', 'service', 'division', 'secteur', 'secteur_libelle',
                 'centre_profit', 'devise', 'valide_du', 'valide_au', 'actif', 'bloque_reel'] + CC_MESURES,
     'periodes': ['perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
                  'annee', 'periode'] + CC_MESURES,
@@ -2708,6 +2710,12 @@ CC_JOIN_RUBRIQUE = (
 CC_CORRESPONDANCE = ['compte', 'libelle_nature', 'type_nature', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr',
                      'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
                      'cout_fixe', 'statut_rubrique', 'nb_centres', 'annees', 'total']
+# Libelles SAP en francais lus a l'affichage : categorie (CSKS-KOSAR, TKT05) et domaine
+# d'activite (CSKS-GSBER, TGSBT).
+CC_LIBELLES_SAP = {
+    'categorie_libelle': "(SELECT max(k.ktext) FROM raw_data.tkt05 k WHERE k.spras = 'F' AND k.kosar = c.categorie)",
+    'secteur_libelle': "(SELECT max(g.gtext) FROM raw_data.tgsbt g WHERE g.spras = 'F' AND g.gsber = c.secteur)",
+}
 CC_COLS_NATURE = {'compte', 'libelle_nature', 'type_nature', 'type_nature_libelle', 'classe',
                   'compte_pcg_fr', 'libelle_pcg_fr', 'annee', 'categorie_ecriture',
                   'categorie_ecriture_libelle', 'sens'} | set(CC_PERIODES)
@@ -2758,7 +2766,8 @@ def _cc_requete(vue):
                 'JOIN clean_data.centre_cout c USING (perimetre_analytique, centre_cout) '
                 f'{CC_JOIN_RUBRIQUE}'
                 f'WHERE {where} ORDER BY c.perimetre_analytique, c.centre_cout, m.compte, m.annee'), params
-    cols = ', '.join(('m.' if c in ('annee', 'periode') else 'c.') + c
+    cols = ', '.join(f'{CC_LIBELLES_SAP[c]} AS {c}' if c in CC_LIBELLES_SAP
+                     else ('m.' if c in ('annee', 'periode') else 'c.') + c
                      for c in CC_COLONNES[vue] if c not in CC_MESURES)
 
     if vue == 'periodes':
