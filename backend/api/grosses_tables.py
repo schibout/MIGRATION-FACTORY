@@ -14,6 +14,7 @@ pour TOUTE extraction de la table).
   POST   /api/v1/extraction/grosses-tables/<t>/lancer       {workers, rechargement_complet, tranches}
 Arret et logs : routes existantes /api/v1/extraction/stop/<id> et /logs/<id>.
 """
+import json
 import re
 
 import requests
@@ -217,14 +218,23 @@ def lancer(t):
     data = request.get_json(silent=True) or {}
     try:
         t = _table(t)
-    except ValueError as e:
+        bornes = db.session.execute(text(
+            'SELECT bornes FROM public.extraction_grosse_table WHERE table_name = :t'), {'t': t}).scalar()
+        if bornes is None:
+            raise ValueError(f'{t} n\'est pas déclarée dans les grosses tables')
+        payload = {'table': t, 'user_id': str(get_jwt_identity() or 'grosses-tables'),
+                   'rechargement_complet': bool(data.get('rechargement_complet', True))}
+        if data.get('workers'):
+            payload['workers'] = int(data['workers'])
+            if not 1 <= payload['workers'] <= 16:
+                raise ValueError('Connexions parallèles : 1 à 16')
+        if data.get('tranches'):
+            payload['tranches'] = sorted({int(n) for n in data['tranches']})
+            if payload['tranches'][0] < 1 or payload['tranches'][-1] > len(bornes) + 1:
+                raise ValueError(f'Tranches : 1 à {len(bornes) + 1}')
+    except (TypeError, ValueError) as e:
         return jsonify({'error': str(e)}), 400
-    payload = {'table': t, 'user_id': str(get_jwt_identity() or 'grosses-tables'),
-               'rechargement_complet': bool(data.get('rechargement_complet', True))}
-    if data.get('workers'):
-        payload['workers'] = int(data['workers'])
-    if data.get('tranches'):
-        payload['tranches'] = [int(n) for n in data['tranches']]
+    db.session.commit()
     try:
         resp = requests.post(f'{SAP_API_URL}/extract/parallel', json=payload, timeout=30)
     except requests.RequestException as e:
@@ -235,5 +245,8 @@ def lancer(t):
         corps = {'error': resp.text[:500]}
     if not resp.ok:
         # FastAPI : {"detail": "..."} ; 409 = extraction de la table deja en cours
-        return jsonify({'error': corps.get('detail') or corps.get('error') or resp.reason}), resp.status_code
+        detail = corps.get('detail') or corps.get('error') or resp.reason
+        if not isinstance(detail, str):  # 422 FastAPI : liste d'erreurs de validation
+            detail = json.dumps(detail, ensure_ascii=False)[:500]
+        return jsonify({'error': detail}), resp.status_code
     return jsonify(corps), 202
