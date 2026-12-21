@@ -78,7 +78,7 @@ const ONGLETS: { value: Vue; label: string; description: string }[] = [
   { value: 'periodes', label: 'Détail par période',
     description: 'Une ligne par centre de coût, année et période (13 à 16 = périodes spéciales de clôture).' },
   { value: 'natures', label: 'Détail comptable',
-    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO) et année, avec le libellé du compte, le type de nature, le compte PCG France, la rubrique de coûts IFS, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). La rubrique vient de Paramétrage > Transcodification (catégorie COST_BUCKET) : les propositions automatiques sont « à valider » tant qu'elles n'y ont pas été modifiées. L'export Excel de cet onglet contient ce détail et un onglet de correspondance des comptes ; filtrer par année l'accélère." },
+    description: "Extraction pour les comptables : une ligne par centre de coût, compte (nature CO), année, catégorie d'écriture (COIN = écriture de la comptabilité générale, RKU1 = report manuel CO) et sens débit / crédit, avec le libellé du compte, le type de nature, le compte PCG France, la rubrique de coûts IFS, les montants P01 à P12, les périodes spéciales et le total, au signe SAP (débit +, crédit −). La rubrique vient de Paramétrage > Transcodification (catégorie COST_BUCKET) : les propositions automatiques sont « à valider » tant qu'elles n'y ont pas été modifiées. L'export Excel de cet onglet contient ce détail et un onglet de correspondance des comptes ; filtrer par année l'accélère." },
 ];
 
 const euros = (v: number | null | undefined) =>
@@ -332,7 +332,7 @@ const FinanceCentresCout: React.FC = () => {
             </TableHead>
             <TableBody>
               {data?.rows.map((r) => (
-                <TableRow key={`${r.perimetre_analytique}-${r.centre_cout}-${r.compte ?? ''}-${r.annee ?? ''}-${r.periode ?? ''}`} hover>
+                <TableRow key={`${r.perimetre_analytique}-${r.centre_cout}-${r.compte ?? ''}-${r.categorie_ecriture ?? ''}-${r.sens ?? ''}-${r.annee ?? ''}-${r.periode ?? ''}`} hover>
                   {colonnes.map((c) => (
                     <TableCell key={c.key} align={c.kind === 'montant' ? 'right' : 'left'} sx={{ whiteSpace: 'nowrap' }}>
                       {formatCell(r[c.key], c.kind)}

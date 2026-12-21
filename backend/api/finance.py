@@ -52,7 +52,7 @@ Articles (clean_data.article_perimetre : article_sap, SAP_NOUVEAU = crees apres 
   GET  /api/v1/finance/articles/destinations  segments type x destination, vues, fichiers
   GET  /api/v1/finance/articles/export.xlsx
   GET|POST /api/v1/finance/articles/sync      corps {source, date_arrete}
-Centres de cout (migrations 154, 156, 157 : clean_data.centre_cout, centre_cout_montant, centre_cout_nature) :
+Centres de cout (migrations 154, 156, 157, 160 : clean_data.centre_cout, centre_cout_montant, centre_cout_nature) :
   GET  /api/v1/finance/centres-cout      ?vue=centres (defaut, totaux par centre) | periodes | natures
                                          (detail comptable centre x compte x annee, rubrique IFS
                                          de la transco COST_BUCKET, migration 158) ;
@@ -2639,8 +2639,8 @@ CC_LIBELLE = {
     'secteur': "Domaine d'activité (GSBER)",
     'centre_profit': 'Centre de profit (PRCTR)',
     'devise': 'Devise (WAERS)',
-    'valide_du': 'Valide du (DATAB)',
-    'valide_au': 'Valide au (DATBI)',
+    'valide_du': 'Date de début de validité du centre de coût (DATAB)',
+    'valide_au': 'Date de fin de validité du centre de coût (DATBI)',
     'actif': 'Actif',
     'bloque_reel': 'Bloqué coûts réels (BKZKP)',
     'annee': 'Année',
@@ -2654,6 +2654,9 @@ CC_LIBELLE = {
     'type_nature': 'Type de nature (KATYP)',
     'type_nature_libelle': 'Libellé du type de nature',
     'classe': 'Classe (dépense / revenu / autre)',
+    'categorie_ecriture': "Catégorie d'écriture (COSP-VRGNG)",
+    'categorie_ecriture_libelle': "Libellé de la catégorie d'écriture",
+    'sens': 'Débit / crédit (COSP-BEKNZ)',
     'compte_pcg_fr': 'Compte PCG France (SKB1-ALTKT)',
     'libelle_pcg_fr': 'Libellé PCG France (SKAT)',
     'rubrique_ifs': 'Rubrique de coûts IFS',
@@ -2679,7 +2682,8 @@ CC_COLONNES = {
     # Extraction comptable : une ligne par centre x compte x annee, signe SAP
     'natures': ['societe', 'perimetre_analytique', 'centre_cout', 'libelle', 'centre_cout_ifs', 'libelle_ifs',
                 'responsable', 'centre_profit', 'compte', 'libelle_nature', 'type_nature',
-                'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr'] + [
+                'type_nature_libelle', 'classe', 'compte_pcg_fr', 'libelle_pcg_fr',
+                'categorie_ecriture', 'categorie_ecriture_libelle', 'sens'] + [
                 'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
                 'cout_fixe', 'statut_rubrique', 'devise', 'annee'] + CC_PERIODES,
 }
@@ -2705,7 +2709,8 @@ CC_CORRESPONDANCE = ['compte', 'libelle_nature', 'type_nature', 'classe', 'compt
                      'rubrique_ifs', 'libelle_rubrique', 'type_rubrique', 'cout_approprie', 'cout_direct',
                      'cout_fixe', 'statut_rubrique', 'nb_centres', 'annees', 'total']
 CC_COLS_NATURE = {'compte', 'libelle_nature', 'type_nature', 'type_nature_libelle', 'classe',
-                  'compte_pcg_fr', 'libelle_pcg_fr', 'annee'} | set(CC_PERIODES)
+                  'compte_pcg_fr', 'libelle_pcg_fr', 'annee', 'categorie_ecriture',
+                  'categorie_ecriture_libelle', 'sens'} | set(CC_PERIODES)
 
 
 def _cc_vue():
