@@ -4,6 +4,7 @@ LANGUAGE plpgsql
 AS $function$
 DECLARE
     v_count_total INTEGER := 0;
+    v_doublons    INTEGER := 0;
     v_start_time  TIMESTAMP;
     v_contract    VARCHAR := 'SJ';
 BEGIN
@@ -115,7 +116,8 @@ BEGIN
         -- remplace la description objet par celle de l'article rattache.
         SUBSTRING(o.designation, 1, 2000),
         SUBSTRING(eq.part_no, 1, 25),
-        SUBSTRING(COALESCE(eq.serial_no, o.code), 1, 50),         -- obligatoire IFS : repli sur le code
+        -- obligatoire IFS : repli sur le code ; doublons traites apres l'insertion
+        SUBSTRING(COALESCE(eq.serial_no, o.code), 1, 50),
         eq.vendor_no,
         SUBSTRING(eq.type, 1, 30),
         eq.purch_price, eq.purch_date, eq.warr_exp,
@@ -148,6 +150,26 @@ BEGIN
     ) loc ON loc.equnr = o.sap_key;
 
     GET DIAGNOSTICS v_count_total = ROW_COUNT;
+
+    -- Numeros de serie uniques (2026-12-22) : dans chaque groupe de doublons, le
+    -- premier objet (ordre d'export) garde son numero, les suivants recoivent
+    -- 1, 2, ... a la fin. Un numero ainsi cree peut tomber sur un numero SAP
+    -- existant (EL + 77 = EL77) : on recommence jusqu'a ne plus avoir de double.
+    FOR v_tour IN 1..10 LOOP
+        UPDATE clean_data.equipment_serial s
+        SET serial_no = SUBSTRING(s.serial_no, 1, 45) || (d.rn - 1)
+        FROM (SELECT equipment_object_seq,
+                     ROW_NUMBER() OVER (PARTITION BY UPPER(serial_no)
+                                        ORDER BY equipment_object_seq) AS rn
+              FROM clean_data.equipment_serial) d
+        WHERE d.equipment_object_seq = s.equipment_object_seq AND d.rn > 1;
+        GET DIAGNOSTICS v_doublons = ROW_COUNT;
+        EXIT WHEN v_doublons = 0;
+        RAISE NOTICE 'EQUIPMENT_SERIAL tour % : % numeros de serie en double suffixes', v_tour, v_doublons;
+    END LOOP;
+    IF v_doublons > 0 THEN
+        RAISE EXCEPTION 'EQUIPMENT_SERIAL : numeros de serie encore en double apres 10 tours';
+    END IF;
     RAISE NOTICE 'EQUIPMENT_SERIAL alimente depuis maintenance_object : % equipements (durée %)',
         v_count_total, CURRENT_TIMESTAMP - v_start_time;
 
@@ -167,4 +189,4 @@ comme l''ecran Maintenance > Equipements), hors equipements archives (jest I0320
 et leurs descendants. Un equipement sans article
 coupe la branche (ni lui ni ses descendants). Parents inseres avant enfants.
 sup_mch_code = parent direct. note = description de l''equipement. serial_no = sernr, a defaut le code de
-l''equipement (obligatoire IFS).';
+l''equipement (obligatoire IFS) ; doublons suffixes 1, 2, ... a partir du deuxieme.';
