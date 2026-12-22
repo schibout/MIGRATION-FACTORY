@@ -189,9 +189,9 @@ BEGIN
         WHERE NOT EXISTS (SELECT 1 FROM clean_data.ifs_fournisseurs_validation)
        UNION ALL
        -- Fichier valide par le metier : un ancien SAP_NOUVEAU devient FICHIER
+       -- (branches exclusives : pas de doublon avec la precedente)
        SELECT v.numero_compte_fournisseur, 'FICHIER'
          FROM clean_data.ifs_fournisseurs_validation v
-        WHERE NOT EXISTS (SELECT 1 FROM fichier f WHERE f.cle_lifnr = v.numero_compte_fournisseur)
        UNION ALL
        SELECT a.lifnr::text, 'SAP_NOUVEAU'
          FROM raw_data.lfa1 a
