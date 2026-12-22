@@ -150,6 +150,9 @@ WITH fichier AS (
            NULLIF(UPPER(REPLACE(TRIM(s.numero_tva_intra), ' ', '')), '') AS tva
       FROM raw_data.selection_fournisseurs_stg s
      WHERE NULLIF(TRIM(s.numero_compte_sap), '') IS NOT NULL
+       -- Fichier valide importe : l'ancien fichier de selection n'est plus la reference
+       -- (meme regle que alimenter_ifs_fournisseurs_perimetre, 2026-12-22)
+       AND NOT EXISTS (SELECT 1 FROM clean_data.ifs_fournisseurs_validation)
      ORDER BY 1, (NULLIF(TRIM(s.numero_compte_ifs), '') IS NULL), s.ctid DESC
 ), base AS MATERIALIZED (
     SELECT p.*, a.lifnr::text AS sap_lifnr, a.land1, a.loevm, a.sperr, a.sperm,
