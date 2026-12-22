@@ -1440,14 +1440,18 @@ def import_fournisseurs_valides():
         return jsonify({'error': 'Fichier Excel (.xlsx) illisible'}), 400
     ws = wb['Fournisseurs'] if 'Fournisseurs' in wb.sheetnames else wb.active
     lignes = ws.iter_rows(values_only=True)
-    entetes = [_cellule(h) for h in next(lignes, ())]
+    # Le metier renomme parfois « N° IFS » en « N° fournisseur IFS » (fichier du 21/12/2026) :
+    # colonne ignoree = 1965 fournisseurs importes sans N° IFS
+    entetes = [{'N° fournisseur IFS': FOURN_LIBELLE['numero_compte_ifs']}.get(h, h)
+               for h in (_cellule(h) for h in next(lignes, ()))]
     index = {lib: entetes.index(lib) for lib in
              (FOURN_LIBELLE[c] for c in ('numero_compte_fournisseur', 'numero_compte_ifs', 'id_societe_etrangere',
                                           'code_tva_ifs'))
              if lib in entetes}
-    cle = FOURN_LIBELLE['numero_compte_fournisseur']
-    if cle not in index:
-        return jsonify({'error': f"Colonne « {cle} » absente : importer le fichier exporté par l'écran"}), 400
+    for col in ('numero_compte_fournisseur', 'numero_compte_ifs'):
+        if FOURN_LIBELLE[col] not in index:
+            return jsonify({'error': f"Colonne « {FOURN_LIBELLE[col]} » absente : "
+                                     "importer le fichier exporté par l'écran"}), 400
 
     def lire(r, col):
         i = index.get(FOURN_LIBELLE[col])

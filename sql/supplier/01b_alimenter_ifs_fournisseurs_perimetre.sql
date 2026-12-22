@@ -181,7 +181,12 @@ BEGIN
                  stg.ctid DESC
    ),
    perimetre AS (
+       -- Fichier de selection : perimetre tant qu'aucun fichier valide n'est importe.
+       -- Ensuite le fichier valide EST le perimetre (2026-12-22) : les fournisseurs
+       -- absents de ce fichier sortent ; la selection ne sert plus que de repli
+       -- (N° IFS, SIRET, TVA) via la jointure sf.
        SELECT f.cle_lifnr AS lifnr, 'FICHIER' AS source FROM fichier f
+        WHERE NOT EXISTS (SELECT 1 FROM clean_data.ifs_fournisseurs_validation)
        UNION ALL
        -- Fichier valide par le metier : un ancien SAP_NOUVEAU devient FICHIER
        SELECT v.numero_compte_fournisseur, 'FICHIER'
