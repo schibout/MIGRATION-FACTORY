@@ -8,6 +8,7 @@
 --   pay_term_id : conditions de paiement comptables du perimetre ; def_vat_code : code TVA IFS du perimetre
 --   country_tax_registered : lu dans etl_default_values (au lieu du pays)
 --   ajoutes : colonnes _db, group_id, is_note, tax_liability, currency_code, automatic_pay_auth_flag, codes pays
+--   def_authorizer : lu dans etl_default_values
 --   vides : fiscal_no, bi_timestamp
 -- ============================================================================
 CREATE OR REPLACE PROCEDURE clean_data.sp_insert_identity_invoice_info_from_sap()
@@ -42,6 +43,7 @@ BEGIN
         public.get_default_value('clean_data.identity_invoice_info', 'invoice_fee') as INVOICE_FEE,
         COALESCE(NULLIF(TRIM(f.conditions_paiement_compta), ''), NULLIF(TRIM(sf.condition_paiement_ifs), ''), f.conditions_paiement_achats, 'NET30') as PAY_TERM_ID,
         NULLIF(TRIM(f.code_tva_ifs), '') as DEF_VAT_CODE,
+        public.get_default_value('clean_data.identity_invoice_info', 'def_authorizer') as DEF_AUTHORIZER,
         -- Numero fiscal = numero de TVA intracommunautaire resolu par le script 01
         -- (selection_fournisseurs.numero_tva_intra > lfa1.stceg).
         -- fiscal_no est un VARCHAR(16) : 3 fournisseurs (1 FR, 2 CN) portent un
@@ -134,6 +136,7 @@ BEGIN
         INVOICE_FEE,
         PAY_TERM_ID,
         DEF_VAT_CODE,
+        DEF_AUTHORIZER,
         FISCAL_NO,
         DEF_CURRENCY,
         IDENTITY_TYPE,
@@ -203,6 +206,7 @@ BEGIN
         INVOICE_FEE,
         PAY_TERM_ID,
         DEF_VAT_CODE,
+        DEF_AUTHORIZER,
         FISCAL_NO,
         DEF_CURRENCY,
         IDENTITY_TYPE,
