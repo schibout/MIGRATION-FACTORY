@@ -489,7 +489,8 @@ SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_
                 || ' commande(s) ouverte(s) exportée(s)' END,
            CASE WHEN f.nb_commandes > 0 THEN 'Fournisseur de facturation de ' || f.nb_commandes
                 || ' commande(s) ouverte(s) exportée(s)' END) AS cause,
-       CASE WHEN s.loevm = 'X' OR s.sperr = 'X' OR s.sperm = 'X'
+       CASE WHEN d.ifs IS NOT NULL THEN 'Utiliser le fournisseur IFS existant ' || d.ifs
+            WHEN s.loevm = 'X' OR s.sperr = 'X' OR s.sperm = 'X'
             THEN 'Fournisseur supprimé ou bloqué dans SAP : clôturer ses commandes, supprimer ses fiches info-achat '
                  'ou le débloquer et l''ajouter au fichier validé'
             WHEN p.numero_compte_fournisseur IS NOT NULL THEN 'Attribuer un N° IFS dans le fichier validé'
@@ -504,7 +505,8 @@ SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_
   LEFT JOIN LATERAL (
       SELECT string_agg(v.numero_compte_ifs || ' ' || COALESCE(v.nom_1, '') || ' (SAP '
                         || v.numero_compte_fournisseur || ', ' || v.critere || ')', ' ; '
-                        ORDER BY v.numero_compte_ifs) AS liste
+                        ORDER BY v.numero_compte_ifs) AS liste,
+             string_agg(DISTINCT v.numero_compte_ifs, ', ') AS ifs
         FROM (SELECT v.*, concat_ws(' + ',
                      CASE WHEN v.siret = NULLIF(TRIM(s.stcd1), '') THEN 'même SIRET' END,
                      CASE WHEN v.numero_siren = CASE WHEN TRIM(s.stcd1) ~ '^[0-9]{14}$' THEN LEFT(TRIM(s.stcd1), 9)
