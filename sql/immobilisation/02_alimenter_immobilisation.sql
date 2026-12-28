@@ -29,6 +29,11 @@
 --     l'immobilisation n'a pas de ligne ANLC sur cette zone et cet exercice ;
 --   * date_arrete : fin du mois de la derniere periode d'amortissement
 --     comptabilisee (max ANLP-PERAF de l'exercice, periode 1 = juillet) ;
+--   * coupure a la date d'arrete (2026-12-28) : ANLC cumule tout ce qui est
+--     saisi a l'extraction, y compris les mouvements dates apres l'arrete
+--     (ex. acquisitions au 31/12 saisies en novembre). Les postes ANEP dont la
+--     BZDAT depasse date_arrete sont retires des entrees/sorties, et leur part
+--     des amortissements sortis (*AFAV, *AFAL) retiree des amort. cumules ;
 --   * libelles : langue F, puis E, puis le reste.
 -- Seul ecart volontaire : libelle_complementaire = ANLA-TXA50 (le script y
 -- recopiait TXT50).
@@ -88,6 +93,8 @@ DECLARE
     v_sans_cpt integer;
     v_sans_grp integer;
     v_arrete   date;
+    v_arrete_txt text;
+    v_ecart    numeric;
 BEGIN
     -- Derniere periode d'amortissement comptabilisee ; exercice N = 01/07/N-1 -> 30/06/N
     SELECT (make_date(p_gjahr::int - 1, 7, 1)
@@ -96,6 +103,19 @@ BEGIN
     FROM raw_data.anlp
     WHERE bukrs = 'STJN' AND TRIM(afaber) = '02' AND TRIM(gjahr) = p_gjahr
       AND TRIM(peraf) ~ '^[0-9]+$';
+    v_arrete_txt := to_char(v_arrete, 'YYYYMMDD');
+
+    -- ANEP doit etre extraite en meme temps qu'ANLC : sinon les mouvements
+    -- posterieurs a l'arrete ne sont pas tous retires.
+    SELECT COALESCE((SELECT SUM(answl) FROM raw_data.anlc
+                     WHERE bukrs = 'STJN' AND TRIM(afabe) = '02' AND TRIM(gjahr) = p_gjahr), 0)
+         - COALESCE((SELECT SUM(anbtr) FROM raw_data.anep
+                     WHERE bukrs = 'STJN' AND TRIM(afabe) = '02' AND TRIM(gjahr) = p_gjahr), 0)
+    INTO v_ecart;
+    IF v_ecart <> 0 THEN
+        RAISE WARNING 'ANEP et ANLC desynchronisees (ecart % sur l''exercice %) : extraire ANEP avec ANLC',
+            v_ecart, p_gjahr;
+    END IF;
 
     v_bascule := COALESCE(
         p_date_bascule,
@@ -155,14 +175,30 @@ BEGIN
                SUM(COALESCE(answl, 0)) AS mvt,
                ABS(SUM(COALESCE(nafag, 0) + COALESCE(safag, 0)
                      + COALESCE(aafag, 0) + COALESCE(mafag, 0))) AS dot,
-               ABS(SUM(COALESCE(knafa, 0) + COALESCE(ksafa, 0) + COALESCE(kaafa, 0) + COALESCE(kmafa, 0)
+               SUM(COALESCE(knafa, 0) + COALESCE(ksafa, 0) + COALESCE(kaafa, 0) + COALESCE(kmafa, 0)
                      + COALESCE(nafag, 0) + COALESCE(safag, 0) + COALESCE(aafag, 0) + COALESCE(mafag, 0)
                      + COALESCE(nafav, 0) + COALESCE(safav, 0) + COALESCE(aafav, 0) + COALESCE(mafav, 0)
                      + COALESCE(nafal, 0) + COALESCE(safal, 0) + COALESCE(aafal, 0) + COALESCE(mafal, 0)
-                     + COALESCE(zusna, 0) + COALESCE(zussa, 0) + COALESCE(zusaa, 0) + COALESCE(zusma, 0))) AS cum
+                     + COALESCE(zusna, 0) + COALESCE(zussa, 0) + COALESCE(zusaa, 0) + COALESCE(zusma, 0)) AS cum_signe,
+               SUM(COALESCE(nafav, 0) + COALESCE(safav, 0) + COALESCE(aafav, 0) + COALESCE(mafav, 0)
+                     + COALESCE(nafal, 0) + COALESCE(safal, 0) + COALESCE(aafal, 0) + COALESCE(mafal, 0)) AS amo_mvt
         FROM raw_data.anlc
         WHERE bukrs = 'STJN' AND TRIM(afabe) = '02' AND TRIM(gjahr) = p_gjahr
         GROUP BY 1, 2, 3
+    ), anep AS (
+        -- Mouvements saisis dans SAP mais dates apres l'arrete (BZDAT > date_arrete) :
+        -- ANLC les cumule deja, ils sont retires. part_apres = part des sorties et
+        -- transferts (hors 1xx) posterieure, appliquee aux amortissements sortis.
+        -- ponytail: prorata exact tant qu'une fiche n'a pas de sorties des deux cotes
+        -- de l'arrete ; sinon extraire ANEA (amortissements par ligne d'ANEP).
+        SELECT TRIM(anln1) AS anln1, TRIM(anln2) AS anln2,
+               SUM(anbtr) FILTER (WHERE bzdat > v_arrete_txt) AS mvt_apres,
+               SUM(ABS(anbtr)) FILTER (WHERE TRIM(bwasl) !~ '^1' AND bzdat > v_arrete_txt)
+                 / NULLIF(SUM(ABS(anbtr)) FILTER (WHERE TRIM(bwasl) !~ '^1'), 0) AS part_apres
+        FROM raw_data.anep
+        WHERE bukrs = 'STJN' AND TRIM(afabe) = '02' AND TRIM(gjahr) = p_gjahr
+          AND v_arrete_txt IS NOT NULL
+        GROUP BY 1, 2
     ), anlb AS (
         SELECT * FROM (
             SELECT b.*, ROW_NUMBER() OVER (PARTITION BY bukrs, anln1, anln2 ORDER BY
@@ -206,13 +242,16 @@ BEGIN
                COALESCE(NULLIF(b.ndjar, '')::int, 0) * 12
                  + COALESCE(NULLIF(b.ndper, '')::int, 0) AS duree,
                z.kostl, cc.txt AS kostl_txt, z.werks, z.gsber, gs.gtext, z.stort,
-               c.acq, c.mvt, c.dot, c.cum
+               c.acq, c.dot,
+               c.mvt - COALESCE(e.mvt_apres, 0) AS mvt,
+               ABS(c.cum_signe - c.amo_mvt * COALESCE(e.part_apres, 0)) AS cum
         FROM raw_data.anla a
         LEFT JOIN class_txt ct ON ct.anlkl = a.anlkl
         LEFT JOIN company co   ON co.bukrs = a.bukrs
         LEFT JOIN ktogr_txt kt ON kt.ktogr = a.ktogr
         LEFT JOIN t095 t       ON t.ktopl = co.ktopl AND t.ktogr = a.ktogr
         LEFT JOIN anlc c       ON c.bukrs = a.bukrs AND c.anln1 = a.anln1 AND c.anln2 = a.anln2
+        LEFT JOIN anep e       ON e.anln1 = c.anln1 AND e.anln2 = c.anln2
         LEFT JOIN anlb b       ON b.bukrs = a.bukrs AND b.anln1 = a.anln1 AND b.anln2 = a.anln2
         LEFT JOIN anlz z       ON z.bukrs = a.bukrs AND z.anln1 = a.anln1 AND z.anln2 = a.anln2
         LEFT JOIN cc           ON cc.kostl = z.kostl

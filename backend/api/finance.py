@@ -88,8 +88,9 @@ logger = logging.getLogger(__name__)
 # (sql/immobilisation/02_alimenter_immobilisation.sql).
 # Uniquement des tables transparentes : une vue SAP s'extrait vide.
 # ANLP : date d'arrete (derniere periode d'amortissement comptabilisee).
+# ANEP : postes dates, pour retirer d'ANLC les mouvements posterieurs a l'arrete.
 IMMO_SAP_TABLES = ['ANLA', 'ANLB', 'ANLC', 'ANLZ', 'ANKT', 'T001', 'T095', 'T095T',
-                   'T090NAT', 'CSKT', 'TGSBT', 'PRPS', 'PROJ', 'ANLP']
+                   'T090NAT', 'CSKT', 'TGSBT', 'PRPS', 'PROJ', 'ANLP', 'ANEP']
 
 EXTRACTION_TIMEOUT_SECONDS = 3600
 EXTRACTION_POLL_SECONDS = 10
