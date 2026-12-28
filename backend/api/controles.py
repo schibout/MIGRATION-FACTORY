@@ -467,6 +467,10 @@ WITH exporte AS (
 )
 SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_sap(s.erdat) AS date_creation,
        s.land1 AS pays, s.ort01 AS ville, s.ktokk AS groupe_comptes,
+       NULLIF(TRIM(s.stcd1), '') AS siret,
+       CASE WHEN TRIM(s.stcd1) ~ '^[0-9]{14}$' THEN LEFT(TRIM(s.stcd1), 9)
+            ELSE NULLIF(TRIM(s.stcd2), '') END AS siren,
+       NULLIF(UPPER(REPLACE(TRIM(s.stceg), ' ', '')), '') AS tva,
        NULLIF(concat_ws(', ', CASE WHEN s.loevm = 'X' THEN 'marqué pour suppression' END,
                         CASE WHEN s.sperr = 'X' THEN 'bloqué en comptabilisation' END,
                         CASE WHEN s.sperm = 'X' THEN 'bloqué en achat' END), '') AS statut_sap,
@@ -501,7 +505,8 @@ SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_
 # (colonne, libelle) : ordre de l'ecran et du rapport Excel
 MANQUANTS_COLONNES = [
     ('numero_sap', 'N° fournisseur SAP'), ('nom', 'Nom'), ('date_creation', 'Date de création SAP'),
-    ('pays', 'Pays'), ('ville', 'Ville'), ('groupe_comptes', 'Groupe de comptes'), ('statut_sap', 'Statut SAP'),
+    ('pays', 'Pays'), ('ville', 'Ville'), ('siret', 'SIRET'), ('siren', 'SIREN'), ('tva', 'N° de TVA'),
+    ('groupe_comptes', 'Groupe de comptes'), ('statut_sap', 'Statut SAP'),
     ('situation', 'Situation'), ('nb_articles', 'Articles sans autre fournisseur'), ('articles', 'Articles (site)'),
     ('nb_commandes', "Commandes d'achat ouvertes"), ('nb_lignes_commande', 'Lignes de commande'),
     ('derniere_commande', 'Dernière commande'), ('commandes', 'N° de commande'),

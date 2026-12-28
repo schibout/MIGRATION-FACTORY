@@ -32,6 +32,9 @@ interface Ligne {
   date_creation: string | null;
   pays: string | null;
   ville: string | null;
+  siret: string | null;
+  siren: string | null;
+  tva: string | null;
   groupe_comptes: string | null;
   statut_sap: string | null;
   situation: string;
@@ -105,7 +108,7 @@ const FournisseursManquants: React.FC = () => {
   const lignes = useMemo(() => {
     const s = search.trim().toLowerCase();
     const rows = data?.rows ?? [];
-    return s ? rows.filter((r) => [r.numero_sap, r.nom, r.cause, r.articles, r.commandes]
+    return s ? rows.filter((r) => [r.numero_sap, r.nom, r.siret, r.siren, r.tva, r.cause, r.articles, r.commandes]
       .some((v) => (v ?? '').toLowerCase().includes(s))) : rows;
   }, [data, search]);
 
@@ -145,7 +148,7 @@ const FournisseursManquants: React.FC = () => {
             <Chip label={`Généré le ${new Date(data.calcule_le).toLocaleString('fr-FR')}`} variant="outlined" />
             <TextField
               size="small"
-              placeholder="Rechercher (N° SAP, nom, article, commande, cause)"
+              placeholder="Rechercher (N° SAP, nom, SIRET, TVA, article, commande, cause)"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(0); }}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
@@ -161,6 +164,9 @@ const FournisseursManquants: React.FC = () => {
                   <TableCell>Nom</TableCell>
                   <TableCell>Création SAP</TableCell>
                   <TableCell>Pays</TableCell>
+                  <TableCell>SIRET</TableCell>
+                  <TableCell>SIREN</TableCell>
+                  <TableCell>N° de TVA</TableCell>
                   <TableCell>Statut SAP</TableCell>
                   <TableCell>Situation</TableCell>
                   <TableCell align="right">Articles sans autre fournisseur</TableCell>
@@ -176,6 +182,9 @@ const FournisseursManquants: React.FC = () => {
                     <TableCell>{r.nom}</TableCell>
                     <TableCell>{date(r.date_creation)}</TableCell>
                     <TableCell>{r.pays}</TableCell>
+                    <TableCell>{r.siret}</TableCell>
+                    <TableCell>{r.siren}</TableCell>
+                    <TableCell>{r.tva}</TableCell>
                     <TableCell sx={{ color: r.statut_sap ? 'error.main' : undefined }}>{r.statut_sap}</TableCell>
                     <TableCell>{r.situation}</TableCell>
                     <TableCell align="right">
