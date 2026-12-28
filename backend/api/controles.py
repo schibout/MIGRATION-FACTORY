@@ -412,7 +412,7 @@ def export(domaine):
 # Fournisseurs manquants : fournisseurs NON exportes (absents du perimetre ou sans N° IFS)
 # dont IFS aura besoin, une ligne par fournisseur avec la ou les causes :
 #   - seul fournisseur (fiche info-achat EINA/EINE) d'articles exportes (purchase_part)
-#     qu'aucun fournisseur exporte ne couvre ;
+#     qu'aucun fournisseur exporte ne couvre (article a plusieurs fournisseurs : ignore) ;
 #   - fournisseur ou fournisseur de facturation de commandes d'achat ouvertes exportees
 #     (clean_data.commande_achat_ifs).
 # ---------------------------------------------------------------------------
@@ -445,6 +445,9 @@ WITH exporte AS (
       FROM liens_exportes l
      WHERE l.lifnr NOT IN (SELECT lifnr FROM exporte)
        AND (l.part_no, l.contract) NOT IN (SELECT part_no, contract FROM couverts)
+       -- Seul fournisseur de l'article : un article a plusieurs fournisseurs n'en signale aucun
+       AND (l.part_no, l.contract) IN (SELECT part_no, contract FROM liens_exportes
+                                        GROUP BY 1, 2 HAVING count(DISTINCT lifnr) = 1)
      GROUP BY l.lifnr
 ), cdes AS (
     SELECT LTRIM(fournisseur_sap, '0') AS lifnr, count(DISTINCT num_commande_sap) AS nb_commandes,
