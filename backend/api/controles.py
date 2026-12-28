@@ -477,6 +477,7 @@ SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_
        CASE WHEN s.lifnr IS NULL THEN 'Inconnu de SAP (LFA1)'
             WHEN p.numero_compte_fournisseur IS NOT NULL THEN 'Dans le périmètre, sans N° IFS'
             ELSE 'Absent du périmètre fournisseurs' END AS situation,
+       d.liste AS meme_identifiant,
        COALESCE(a.nb_articles, 0) AS nb_articles, a.liste AS articles,
        COALESCE(o.nb_commandes, 0) AS nb_commandes, COALESCE(o.nb_lignes, 0) AS nb_lignes_commande,
        o.derniere AS derniere_commande, o.liste AS commandes,
@@ -499,6 +500,21 @@ SELECT LPAD(c.lifnr, 10, '0') AS numero_sap, s.name1 AS nom, clean_data.fn_date_
   LEFT JOIN articles a ON a.lifnr = c.lifnr
   LEFT JOIN cdes o ON o.lifnr = c.lifnr
   LEFT JOIN factu f ON f.lifnr = c.lifnr
+  -- Fournisseur du perimetre valide (avec N° IFS) partageant le SIRET, le SIREN ou le N° de TVA
+  LEFT JOIN LATERAL (
+      SELECT string_agg(v.numero_compte_ifs || ' ' || COALESCE(v.nom_1, '') || ' (SAP '
+                        || v.numero_compte_fournisseur || ', ' || v.critere || ')', ' ; '
+                        ORDER BY v.numero_compte_ifs) AS liste
+        FROM (SELECT v.*, concat_ws(' + ',
+                     CASE WHEN v.siret = NULLIF(TRIM(s.stcd1), '') THEN 'même SIRET' END,
+                     CASE WHEN v.numero_siren = CASE WHEN TRIM(s.stcd1) ~ '^[0-9]{14}$' THEN LEFT(TRIM(s.stcd1), 9)
+                                                     ELSE NULLIF(TRIM(s.stcd2), '') END THEN 'même SIREN' END,
+                     CASE WHEN UPPER(REPLACE(v.tva, ' ', '')) = NULLIF(UPPER(REPLACE(TRIM(s.stceg), ' ', '')), '')
+                          THEN 'même TVA' END) AS critere
+                FROM clean_data.ifs_fournisseurs_perimetre v
+               WHERE v.numero_compte_ifs IS NOT NULL
+                 AND LTRIM(v.numero_compte_fournisseur, '0') <> c.lifnr) v
+       WHERE v.critere <> '') d ON TRUE
  ORDER BY COALESCE(a.nb_articles, 0) + COALESCE(o.nb_commandes, 0) DESC, 1
 """
 
@@ -507,7 +523,9 @@ MANQUANTS_COLONNES = [
     ('numero_sap', 'N° fournisseur SAP'), ('nom', 'Nom'), ('date_creation', 'Date de création SAP'),
     ('pays', 'Pays'), ('ville', 'Ville'), ('siret', 'SIRET'), ('siren', 'SIREN'), ('tva', 'N° de TVA'),
     ('groupe_comptes', 'Groupe de comptes'), ('statut_sap', 'Statut SAP'),
-    ('situation', 'Situation'), ('nb_articles', 'Articles sans autre fournisseur'), ('articles', 'Articles (site)'),
+    ('situation', 'Situation'),
+    ('meme_identifiant', 'Même SIRET / SIREN / TVA dans le périmètre validé'),
+    ('nb_articles', 'Articles sans autre fournisseur'), ('articles', 'Articles (site)'),
     ('nb_commandes', "Commandes d'achat ouvertes"), ('nb_lignes_commande', 'Lignes de commande'),
     ('derniere_commande', 'Dernière commande'), ('commandes', 'N° de commande'),
     ('nb_commandes_facturation', 'Commandes en facturation'), ('cause', 'Cause'),
@@ -528,6 +546,7 @@ def fournisseurs_manquants():
         'rows': [{k: (v.isoformat() if hasattr(v, 'isoformat') else v) for k, v in r.items()} for r in rows],
         'colonnes': [{'key': k, 'label': lib} for k, lib in MANQUANTS_COLONNES],
         'stats': {'fournisseurs': len(rows), 'articles': sum(1 for r in rows if r['nb_articles']),
+                  'meme_identifiant': sum(1 for r in rows if r['meme_identifiant']),
                   'commandes': sum(1 for r in rows if r['nb_commandes'] or r['nb_commandes_facturation'])},
         'calcule_le': datetime.now().isoformat(timespec='seconds'),
     })

@@ -38,6 +38,7 @@ interface Ligne {
   groupe_comptes: string | null;
   statut_sap: string | null;
   situation: string;
+  meme_identifiant: string | null;
   nb_articles: number;
   articles: string | null;
   nb_commandes: number;
@@ -51,7 +52,7 @@ interface Ligne {
 
 interface Reponse {
   rows: Ligne[];
-  stats: { fournisseurs: number; articles: number; commandes: number };
+  stats: { fournisseurs: number; articles: number; commandes: number; meme_identifiant: number };
   calcule_le: string;
 }
 
@@ -108,7 +109,7 @@ const FournisseursManquants: React.FC = () => {
   const lignes = useMemo(() => {
     const s = search.trim().toLowerCase();
     const rows = data?.rows ?? [];
-    return s ? rows.filter((r) => [r.numero_sap, r.nom, r.siret, r.siren, r.tva, r.cause, r.articles, r.commandes]
+    return s ? rows.filter((r) => [r.numero_sap, r.nom, r.siret, r.siren, r.tva, r.meme_identifiant, r.cause, r.articles, r.commandes]
       .some((v) => (v ?? '').toLowerCase().includes(s))) : rows;
   }, [data, search]);
 
@@ -145,6 +146,7 @@ const FournisseursManquants: React.FC = () => {
             <Chip label={`${data.stats.fournisseurs.toLocaleString('fr-FR')} fournisseurs manquants`} color="error" />
             <Chip label={`${data.stats.articles.toLocaleString('fr-FR')} absents du lien article fournisseur`} color="warning" />
             <Chip label={`${data.stats.commandes.toLocaleString('fr-FR')} avec des commandes d'achat`} color="warning" />
+            <Chip label={`${data.stats.meme_identifiant.toLocaleString('fr-FR')} avec le même SIRET / SIREN / TVA qu'un fournisseur validé`} color="info" />
             <Chip label={`Généré le ${new Date(data.calcule_le).toLocaleString('fr-FR')}`} variant="outlined" />
             <TextField
               size="small"
@@ -169,6 +171,7 @@ const FournisseursManquants: React.FC = () => {
                   <TableCell>N° de TVA</TableCell>
                   <TableCell>Statut SAP</TableCell>
                   <TableCell>Situation</TableCell>
+                  <TableCell>Même SIRET / SIREN / TVA dans le périmètre validé</TableCell>
                   <TableCell align="right">Articles sans autre fournisseur</TableCell>
                   <TableCell align="right">Commandes ouvertes</TableCell>
                   <TableCell>Dernière commande</TableCell>
@@ -187,6 +190,7 @@ const FournisseursManquants: React.FC = () => {
                     <TableCell>{r.tva}</TableCell>
                     <TableCell sx={{ color: r.statut_sap ? 'error.main' : undefined }}>{r.statut_sap}</TableCell>
                     <TableCell>{r.situation}</TableCell>
+                    <TableCell sx={{ color: 'info.main' }}>{r.meme_identifiant}</TableCell>
                     <TableCell align="right">
                       <Tooltip title={r.articles ?? ''}><span>{r.nb_articles || ''}</span></Tooltip>
                     </TableCell>
